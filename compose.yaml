@@ -1,0 +1,16 @@
+services:
+  db:
+    image: pgvector/pgvector:0.8.2-pg17
+    environment:
+      POSTGRES_USER: phoenix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: phoenix_test
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ./migrations:/migrations:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "phoenix", "-d", "phoenix_test", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
