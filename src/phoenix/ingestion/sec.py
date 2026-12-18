@@ -1,5 +1,8 @@
-import httpx
+import os
 from pprint import pprint
+
+import httpx
+from dotenv import load_dotenv
 
 COMPANY_CIKS = {
     "NVDA": "0001045810",
@@ -81,6 +84,7 @@ def parse_filings(data: dict, limit: int = 5) -> list[dict]:
 
 
 if __name__ == "__main__":
+    load_dotenv()
     cik = get_cik(input("Ticker: "))
-    email = input("SEC contact email: ")
+    email = os.environ["SEC_CONTACT_EMAIL"]
     pprint(parse_filings(fetch_submissions(cik, email)))
