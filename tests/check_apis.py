@@ -1,7 +1,17 @@
+import os
+
 import httpx
-from getpass import getpass
+from dotenv import load_dotenv
 
 PROMPT = "Explain what an ETF is in two sentences without giving investment advice."
+
+
+def required_setting(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise ValueError(f"Missing or empty environment variable: {name}")
+    return value
+
 
 def check_gdelt():
     url = "https://api.gdeltproject.org/api/v2/doc/doc"
@@ -25,10 +35,35 @@ def check_gdelt():
     data = response.json()
     return data
 
+
+def check_gnews() -> None:
+    key = required_setting("GNEWS_API_KEY")
+    response = httpx.get(
+        "https://gnews.io/api/v4/search",
+        headers={"X-Api-Key": key},
+        params={"q": "NVIDIA", "lang": "en", "max": 5, "sortby": "publishedAt"},
+        timeout=30,
+    )
+    response.raise_for_status()
+    data = response.json()
+    articles = data["articles"]
+    if not isinstance(articles, list):
+        raise ValueError("Expected a list of GNews articles")
+
+    print("Total matches:", data["totalArticles"])
+    print("Returned:", len(articles))
+    for article in articles:
+        print(article["title"])
+        print(article["source"]["name"])
+        print(article["publishedAt"])
+        print(article["url"])
+        print()
+
+
 def check_sec():
     url = "https://data.sec.gov/submissions/CIK0001045810.json"
 
-    email = input("SEC contact email: ")
+    email = required_setting("SEC_CONTACT_EMAIL")
     headers = {"User-Agent": f"Phoenix {email}"}
 
     response = httpx.get(url, headers=headers, timeout=30)
@@ -43,8 +78,9 @@ def check_sec():
     for form, date in zip(recent["form"][:5], recent["filingDate"][:5]):
         print(form, date)
 
+
 def check_gemini():
-    key = getpass("Gemini API key: ")
+    key = required_setting("GEMINI_API_KEY")
 
     url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
 
@@ -66,8 +102,9 @@ def check_gemini():
     print("Finish reason:", candidate.get("finishReason"))
     print("".join(part.get("text", "") for part in parts if not part.get("thought")))
 
+
 def check_groq():
-    key = getpass("Groq API key: ")
+    key = required_setting("GROQ_API_KEY")
 
     url = "https://api.groq.com/openai/v1/chat/completions"
 
@@ -86,14 +123,18 @@ def check_groq():
     data = response.json()
     print(data["choices"][0]["message"]["content"])
 
+
 if __name__ == "__main__":
-    provider = input("Provider (gdelt/sec/gemini/groq): ").strip().lower()
+    load_dotenv()
+    provider = input("Provider (gdelt/gnews/sec/gemini/groq): ").strip().lower()
 
     match provider:
         case "gdelt":
             data = check_gdelt()
             if data is not None:
                 print(data)
+        case "gnews":
+            check_gnews()
         case "sec":
             check_sec()
         case "gemini":
