@@ -1,4 +1,5 @@
 import os
+from datetime import datetime
 from pprint import pprint
 
 import httpx
@@ -21,7 +22,10 @@ def get_search_query(symbol: str) -> str:
     return SEARCH_QUERIES[symbol]
 
 
-def fetch_news(query: str, api_key: str, limit: int = 5) -> dict:
+def fetch_news(
+    query: str, api_key: str, limit: int = 5, *,
+    start: datetime | None = None, end: datetime | None = None, page: int = 1,
+) -> dict:
     query = query.strip()
     api_key = api_key.strip()
     if not query:
@@ -31,10 +35,15 @@ def fetch_news(query: str, api_key: str, limit: int = 5) -> dict:
     if type(limit) is not int or not 1 <= limit <= 10:
         raise ValueError("GNews limit must be an integer from 1 to 10")
 
+    params = {"q": query, "lang": "en", "max": limit, "sortby": "publishedAt", "page": page}
+    if start is not None:
+        params["from"] = start.isoformat()
+    if end is not None:
+        params["to"] = end.isoformat()
     response = httpx.get(
         "https://gnews.io/api/v4/search",
         headers={"X-Api-Key": api_key},
-        params={"q": query, "lang": "en", "max": limit, "sortby": "publishedAt"},
+        params=params,
         timeout=30,
     )
     response.raise_for_status()
