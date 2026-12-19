@@ -87,4 +87,3 @@ def embed_pending_articles(
 
 if __name__ == "__main__":
     print(embed_pending_articles())
-
