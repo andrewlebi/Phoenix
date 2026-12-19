@@ -2,3 +2,5 @@ streamlit==1.68.0
 psycopg[binary]==3.3.10
 httpx==0.29.0
 python-dotenv==1.2.4
+fastembed==0.10.0
+pgvector==0.5.1
