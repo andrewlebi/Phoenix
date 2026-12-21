@@ -2,6 +2,7 @@ import re
 from typing import TypedDict
 
 from phoenix.agents.state import AgentName, PhoenixState, RouteStatus
+from phoenix.safety.guardrails import input_issue, normalized
 from phoenix.tools.glossary import DEFINITIONS, glossary_key
 
 
@@ -41,9 +42,12 @@ class RouteUpdate(TypedDict):
 
 
 def _route(question: str) -> RouteUpdate:
-    text = " ".join(question.casefold().replace("’", "'").split())
+    text = normalized(question)
     if not text:
         return RouteUpdate(selected_agents=[], route_status="ignored", route_message=None)
+    issue = input_issue(question)
+    if issue:
+        return RouteUpdate(selected_agents=[], route_status="unsupported", route_message=issue)
     text = text.replace("what's ", "what is ").rstrip("?.!")
     if RESTRICTED.search(text):
         return RouteUpdate(
