@@ -1,3 +1,5 @@
+import re
+
 from phoenix.tools._common import ToolResult, result, safe_tool, text
 
 
@@ -24,10 +26,16 @@ ALIASES = {
 }
 
 
+def glossary_key(question: str) -> str:
+    key = " ".join(question.casefold().replace("’", "'").replace("-", " ").split()).rstrip("?.!")
+    key = re.sub(r"^what does (.+) mean$", r"\1", key)
+    key = re.sub(r"^(?:what is|what's|what are|define|explain) (?:an? |the )?", "", key)
+    return ALIASES.get(key, key)
+
+
 @safe_tool
 def search_financial_glossary(term: str) -> ToolResult:
-    key = " ".join(text(term, 100).casefold().replace("-", " ").split())
-    key = ALIASES.get(key, key)
+    key = glossary_key(text(term, 100))
     if key not in DEFINITIONS:
         return result("no_results")
     return result(
