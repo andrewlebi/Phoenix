@@ -31,5 +31,6 @@ class PhoenixState(TypedDict):
     exchange: str | None
     selected_agents: list[AgentName]
     findings: Annotated[list[Finding], add]
+    sources: NotRequired[list[dict]]
     route_status: NotRequired[RouteStatus]
     route_message: NotRequired[str | None]
