@@ -1,5 +1,7 @@
 from operator import add
-from typing import Annotated, Literal, TypedDict
+from typing import Annotated, Literal, NotRequired, TypedDict
+
+RouteStatus = Literal["routed", "ignored", "clarify", "unsupported"]
 
 AgentName = Literal[
     "market",
@@ -29,3 +31,5 @@ class PhoenixState(TypedDict):
     exchange: str | None
     selected_agents: list[AgentName]
     findings: Annotated[list[Finding], add]
+    route_status: NotRequired[RouteStatus]
+    route_message: NotRequired[str | None]

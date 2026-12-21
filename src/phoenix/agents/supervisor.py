@@ -1,0 +1,86 @@
+import re
+from typing import TypedDict
+
+from phoenix.agents.state import AgentName, PhoenixState, RouteStatus
+from phoenix.tools.glossary import DEFINITIONS, glossary_key
+
+
+ORDER: tuple[AgentName, ...] = ("market", "events", "sentiment", "outlook", "explainer")
+
+RESTRICTED = re.compile(
+    r"\b(?:should|can|do|would)\s+(?:i|we|you)\s+(?:buy|sell|hold|short|invest|trade)\b"
+    r"|\b(?:when|whether|time|tell me|advise me)\s+to\s+(?:buy|sell|invest|trade)\b"
+    r"|\b(?:what|which)\s+(?:stocks?|shares?|etfs?)\b.*\b(?:buy|sell|pick|invest)\b"
+    r"|\b(?:recommend|suggest|give me)\b.*\b(?:stocks?|trades?|investments?|portfolio|etfs?)\b"
+    r"|\b(?:predict|forecast|estimate)\b.*\b(?:price|stock|shares?|return|value)\b"
+    r"|\b(?:price target|target price|price prediction|price forecast)\b"
+    r"|\bwill\b.*\b(?:rise|fall|crash|rally|hit|reach|go up|go down|be worth|trade at)\b"
+    r"|\b(?:what|where|how high)\b.*\bwill\b.*\b(?:price|stock|shares?|close)\b"
+)
+AMBIGUOUS = re.compile(
+    r"^(?:why (?:is|did) (?:it|they|that) .+|what about .+|is that bad|what is happening)$"
+)
+MOVEMENT = re.compile(
+    r"\b(?:falling|dropping|declining|rising|surging|plunging|rallying|fell|dropped|rose"
+    r"|fall|rise|drop|rally|crash|selloff|sell-off|price movement)\b"
+    r"|\b(?:why|how much)\b.*\b(?:up|down)\b"
+)
+EVENTS = re.compile(
+    r"\b(?:10-?[kq]|8-?k|sec|filings?|announcements?|news|events?|earnings|disclosures?"
+    r"|reports?|acquisitions?|regulat\w*|investigations?|exports?|testimony|dividends?)\b"
+)
+FUTURE = re.compile(r"\b(?:upcoming|next|scheduled|calendar|catalysts?|outlook|guidance)\b")
+MACRO = re.compile(r"\b(?:tariffs?|inflation|interest rates?|rate cuts?|rate hikes?|monetary policy)\b")
+TONE = re.compile(r"\b(?:sentiment|tone|positive|negative|bullish|bearish)\b")
+
+
+class RouteUpdate(TypedDict):
+    selected_agents: list[AgentName]
+    route_status: RouteStatus
+    route_message: str | None
+
+
+def _route(question: str) -> RouteUpdate:
+    text = " ".join(question.casefold().replace("’", "'").split())
+    if not text:
+        return RouteUpdate(selected_agents=[], route_status="ignored", route_message=None)
+    text = text.replace("what's ", "what is ").rstrip("?.!")
+    if RESTRICTED.search(text):
+        return RouteUpdate(
+            selected_agents=[], route_status="unsupported",
+            route_message="I can explain financial concepts and reported events, but cannot recommend trades or predict prices.",
+        )
+    agents: set[AgentName] = set()
+    if glossary_key(text) in DEFINITIONS:
+        agents.add("explainer")
+    elif not AMBIGUOUS.fullmatch(text):
+        if MOVEMENT.search(text):
+            agents.update(("market", "events", "sentiment"))
+        if MACRO.search(text):
+            agents.update(("market", "events", "outlook"))
+        if FUTURE.search(text):
+            agents.update(("events", "outlook"))
+        if TONE.search(text):
+            agents.update(("events", "sentiment"))
+        if re.search(r"\bcoverage\b", text):
+            agents.add("sentiment")
+        if EVENTS.search(text.replace("news coverage", "coverage")):
+            agents.add("events")
+
+    if not agents:
+        return RouteUpdate(
+            selected_agents=[], route_status="clarify",
+            route_message="Please specify the financial topic, company or event you mean.",
+        )
+    return RouteUpdate(
+        selected_agents=[agent for agent in ORDER if agent in agents],
+        route_status="routed", route_message=None,
+    )
+
+
+def select_agents(question: str) -> list[AgentName]:
+    return _route(question)["selected_agents"]
+
+
+def supervisor_node(state: PhoenixState) -> RouteUpdate:
+    return _route(state["question"])
