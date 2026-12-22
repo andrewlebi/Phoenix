@@ -1,6 +1,8 @@
 import os
 import tomllib
+from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Literal
 
 import psycopg
@@ -37,13 +39,19 @@ def connect(role: Role = "reader", *, local: bool = False) -> psycopg.Connection
 
     if not username.startswith(f"phoenix_{role}."):
         raise ValueError(f"{prefix}_USER must be the matching pooler role")
-    return psycopg.connect(
-        host=host,
-        port=5432,
-        dbname="postgres",
-        user=username,
-        password=password,
-        sslmode="verify-full",
-        sslrootcert=certificate,
-        connect_timeout=10,
-    )
+    with ExitStack() as stack:
+        if certificate.lstrip().startswith("-----BEGIN CERTIFICATE-----"):
+            folder = stack.enter_context(TemporaryDirectory())
+            path = Path(folder) / "root.crt"
+            path.write_text(certificate.strip() + "\n", encoding="ascii")
+            certificate = str(path)
+        return psycopg.connect(
+            host=host,
+            port=5432,
+            dbname="postgres",
+            user=username,
+            password=password,
+            sslmode="verify-full",
+            sslrootcert=certificate,
+            connect_timeout=10,
+        )

@@ -9,6 +9,16 @@ def search_company_news(query: str, symbol: str, exchange: str, limit: int = 5) 
     query = text(query)
     symbol, exchange = text(symbol, 24).upper(), text(exchange, 64)
     with reader() as conn:
+        available = conn.execute(
+            """SELECT EXISTS (
+                SELECT 1 FROM public.article_tickers link
+                JOIN public.tickers t ON t.id = link.ticker_id
+                WHERE t.symbol = %s AND t.exchange = %s
+            )""",
+            (symbol, exchange),
+        ).fetchone()[0]
+        if not available:
+            return result("no_results", {"symbol": symbol, "article_count": 0})
         rows = hybrid_search(conn, query, symbol, exchange, limit)
     sources = build_evidence(rows)
     return result(
