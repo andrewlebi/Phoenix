@@ -1,0 +1,139 @@
+[data-testid="stMainBlockContainer"] {
+    max-width: 1060px;
+    padding: 4.5rem 2rem 2rem;
+}
+.brand, .identity {
+    display: flex;
+    align-items: center;
+    gap: .7rem;
+}
+.brand {
+    font-size: 1.45rem;
+    font-weight: 700;
+    letter-spacing: -.055em;
+}
+.mark {
+    display: block;
+    aspect-ratio: 100 / 94;
+    background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 94'%3E%3Cpath fill='%23ffae62' d='M0 0 45 25 50 46 55 25 100 0 82 30 53 52 50 89 47 52 18 30Z'/%3E%3Cpath fill='%23ff7324' d='M10 31 44 55 47 77 33 54 21 52ZM90 31 56 55 53 77 67 54 79 52Z'/%3E%3Cpath fill='%23fff0d8' d='M46 19 49 11 56 10 62 15 54 14 50 30Z'/%3E%3C/svg%3E");
+}
+.brand .mark { width: 2.15rem; }
+.brand span {
+    border-left: 1px solid #343a43;
+    padding-left: 1rem;
+    margin-left: .3rem;
+    color: #a0adbd;
+    font: 500 .9rem sans-serif;
+    letter-spacing: .01em;
+}
+.intro {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding: clamp(1.5rem, 4vw, 3.5rem);
+    margin: 1.3rem 0 .65rem;
+    border: 1px solid #303139;
+    border-radius: 1.25rem;
+    background: radial-gradient(ellipse at 85% 90%, #642b14, transparent 44%),
+                linear-gradient(118deg, #171f29, #10141b 57%, #2b1d19);
+}
+.intro::before, .plume::before, .plume::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+}
+.intro::before {
+    inset: 0;
+    background: radial-gradient(#ffac674d .85px, transparent 1px) 0 0 / 14px 14px;
+    mask-image: linear-gradient(95deg, transparent 34%, black);
+}
+.plume {
+    position: absolute;
+    z-index: -1;
+    width: 21%;
+    right: 6%;
+    top: 50%;
+    transform: translateY(-47%);
+    filter: drop-shadow(0 8px 24px #fb681d44);
+}
+.plume::before, .plume::after {
+    inset: -21%;
+    border: 1px solid #ffc99930;
+    border-radius: 50%;
+    box-shadow: 0 0 0 25px #ff8e4210, 0 0 0 50px #ff8e420a;
+}
+.plume::after { inset: -59%; }
+.identity { font-size: .92rem; color: #c1cad6; }
+.identity strong {
+    color: #ffb476;
+    background: #fb802313;
+    border: 1px solid #ff934449;
+    padding: .22rem .55rem;
+    border-radius: .45rem;
+    letter-spacing: .04em;
+    font-size: .8rem;
+}
+.intro h1 {
+    margin: 0;
+    font-size: clamp(2.7rem, 6vw, 4.3rem);
+    letter-spacing: -.06em;
+    line-height: 1.15;
+    padding: 1.1rem 0 .55rem;
+}
+.intro h1 span { color: #ff873b; }
+.intro p { color: #b9c6d5; margin: 0; max-width: 68%; font-size: 1.04rem; }
+.st-key-controls [data-testid="stCaptionContainer"] p {
+    font-size: .74rem;
+    font-weight: 650;
+    letter-spacing: .12em;
+}
+.st-key-controls button { background: transparent; border: none; color: #acbacb; }
+.st-key-suggestions button {
+    border-radius: 2rem;
+    border: 1px solid #303a49;
+    background: #131a22;
+    transition: transform .18s, border-color .18s, background .18s;
+}
+.st-key-suggestions button:hover {
+    transform: translateY(-2px);
+    border-color: #ed843b;
+    background: #251d19;
+}
+.st-key-suggestions [data-testid="stIconMaterial"] { color: #ffa565; }
+.st-key-composer [data-testid="stChatInput"] {
+    border: 1px solid #3c4858;
+    border-radius: 1.05rem;
+    padding: .32rem;
+    transition: box-shadow .2s;
+}
+.st-key-composer [data-testid="stChatInput"] > div { border: none; }
+.st-key-composer [data-testid="stChatInput"]:focus-within {
+    border-color: #f68b41;
+    box-shadow: 0 0 0 3px #ff833119;
+}
+[data-testid="stChatMessage"] { line-height: 1.65; }
+[data-testid="stChatMessage"] a { color: #8fc3ff; }
+[data-testid="stChatMessage"] a:hover { color: #ffc087; }
+@keyframes phoenix-reveal {
+    from { opacity: .3; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .st-key-new_reply { animation: phoenix-reveal .24s ease-out; }
+}
+@media (max-width: 700px) {
+    [data-testid="stMainBlockContainer"] { padding: 3.75rem 1rem 1.5rem; }
+    .intro { margin-top: .35rem; }
+    .intro p { max-width: 100%; }
+    .plume { opacity: .16; width: 48%; right: -7%; }
+    .identity { font-size: .8rem; }
+    .st-key-controls [data-testid="stCaptionContainer"] { display: none; }
+    .st-key-suggestions button p { font-size: .85rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .st-key-suggestions button, .st-key-composer [data-testid="stChatInput"] {
+        transition: none;
+        transform: none;
+    }
+}
