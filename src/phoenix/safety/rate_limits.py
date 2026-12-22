@@ -68,9 +68,10 @@ class RateLimits:
                 day.popleft()
             minute = [entry for entry in day if entry.started > now - 60]
             prefix = provider.upper()
+            rpd, tpm = (90, 7000) if provider == "groq" else (100, 10000)
             if (len(minute) >= _limit(f"{prefix}_RPM", 5)
-                    or len(day) >= _limit(f"{prefix}_RPD", 100)
-                    or tokens + sum(r.tokens for r in minute) > _limit(f"{prefix}_TPM", 10000)
+                    or len(day) >= _limit(f"{prefix}_RPD", rpd)
+                    or tokens + sum(r.tokens for r in minute) > _limit(f"{prefix}_TPM", tpm)
                     or tokens + sum(r.tokens for r in day) > _limit(f"{prefix}_TPD", 100000)):
                 return None
             entry = Reservation(now, tokens)
