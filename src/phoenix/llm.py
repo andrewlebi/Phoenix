@@ -1,11 +1,15 @@
+import json
 import os
 from typing import Literal, TypedDict
 
 import httpx
 
+from phoenix.safety.rate_limits import RateLimits
 from phoenix.safety.validation import ANSWER_SCHEMA
 
 
+LIMITS = RateLimits()
+MAX_OUTPUT = 1536
 Provider = Literal["gemini", "groq"]
 Status = Literal[
     "success", "rate_limited", "timeout", "blocked", "invalid_response",
@@ -91,6 +95,10 @@ def _request(provider: Provider, url: str, payload: dict) -> LLMResult:
     if not key or not key.isascii() or not key.isprintable():
         return _result("configuration_error", provider)
     headers = {"x-goog-api-key": key} if provider == "gemini" else {"Authorization": f"Bearer {key}"}
+    payload_bytes = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    reservation = LIMITS.reserve(provider, (payload_bytes + 2) // 3 + MAX_OUTPUT)
+    if reservation is None:
+        return _result("rate_limited", provider)
     try:
         response = httpx.post(url, headers=headers, json=payload, timeout=20, follow_redirects=False)
     except httpx.TimeoutException:
@@ -102,6 +110,7 @@ def _request(provider: Provider, url: str, payload: dict) -> LLMResult:
 
     code = response.status_code
     if code == 429:
+        LIMITS.cooldown(provider, response.headers.get("retry-after"))
         return _result("rate_limited", provider)
     if code in (408, 504):
         return _result("timeout", provider)
@@ -112,7 +121,18 @@ def _request(provider: Provider, url: str, payload: dict) -> LLMResult:
     if code != 200:
         return _result("invalid_request", provider)
     try:
-        return _parse(provider, response.json())
+        data = response.json()
+        result = _parse(provider, data)
+        if provider == "gemini":
+            total = _tokens((data.get("usageMetadata") or {}).get("totalTokenCount"))
+        else:
+            total = _tokens((data.get("usage") or {}).get("total_tokens"))
+        inputs, outputs = result["input_tokens"], result["output_tokens"]
+        if inputs is not None and outputs is not None:
+            total = max(total or 0, inputs + outputs)
+        if total:
+            LIMITS.reconcile(reservation, total)
+        return result
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         return _result("invalid_response", provider)
 
@@ -123,7 +143,7 @@ def _call_gemini(system_prompt: str, user_prompt: str) -> LLMResult:
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         "generationConfig": {
-            "maxOutputTokens": 1536,
+            "maxOutputTokens": MAX_OUTPUT,
             "responseMimeType": "application/json",
             "responseJsonSchema": ANSWER_SCHEMA,
         },
@@ -137,7 +157,7 @@ def _call_groq(system_prompt: str, user_prompt: str) -> LLMResult:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "max_completion_tokens": 1536,
+        "max_completion_tokens": MAX_OUTPUT,
         "response_format": {
             "type": "json_schema",
             "json_schema": {"name": "phoenix_answer", "strict": True, "schema": ANSWER_SCHEMA},
@@ -149,6 +169,7 @@ def _call_groq(system_prompt: str, user_prompt: str) -> LLMResult:
 
 def generate_response(
     system_prompt: str, user_prompt: str, *, eligible: tuple[Provider, ...] = ("gemini", "groq"),
+    session_id: str = "default",
 ) -> LLMResult:
     """Return a draft for validation. Pass only providers authorized for this evidence."""
     if any(not isinstance(p, str) or not p.strip() for p in (system_prompt, user_prompt)):
@@ -156,6 +177,10 @@ def generate_response(
     providers = MODES.get(os.getenv("PHOENIX_MODE", ""))
     if not providers:
         return _result("configuration_error")
+    if not any(provider in eligible for provider in providers):
+        return _result("blocked")
+    if not LIMITS.admit(session_id):
+        return _result("rate_limited")
     result = _result("blocked")
     for provider in providers:
         if provider not in eligible:

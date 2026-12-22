@@ -5,6 +5,7 @@ from unittest.mock import patch
 import httpx
 
 from phoenix.llm import generate_response
+from phoenix.safety.rate_limits import RateLimits
 
 
 def gemini(reason="STOP"):
@@ -35,7 +36,8 @@ class GatewayTests(unittest.TestCase):
     def run_request(self, *responses, **options):
         self.post.reset_mock()
         self.post.side_effect = responses
-        result = generate_response("Instructions", "Question", **options)
+        with patch("phoenix.llm.LIMITS", RateLimits()):
+            result = generate_response("Instructions", "Question", **options)
         self.assertNotIn("test-google", str(result))
         self.assertNotIn("test-groq", str(result))
         if result["status"] != "success":
