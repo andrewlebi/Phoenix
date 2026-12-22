@@ -1,3 +1,4 @@
+import os
 from contextlib import contextmanager
 from functools import wraps
 from typing import Callable, Iterator, ParamSpec, TypedDict
@@ -55,6 +56,11 @@ def check_limit(limit: int) -> None:
 
 @contextmanager
 def reader() -> Iterator[psycopg.Connection]:
-    with connect("reader", local=True) as conn:
+    target = os.getenv("PHOENIX_DATABASE", "local")
+    if target not in ("local", "supabase"):
+        raise ValueError("PHOENIX_DATABASE must be local or supabase")
+    with connect("reader", local=target == "local") as conn:
         conn.execute("SET TRANSACTION READ ONLY")
+        if target == "supabase":
+            conn.execute("SET LOCAL search_path = pg_catalog, extensions, public")
         yield conn
