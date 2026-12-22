@@ -44,6 +44,14 @@ class BudgetTests(unittest.TestCase):
         self.enterContext(patch("phoenix.llm.LIMITS", self.limits))
         self.post = self.enterContext(patch("phoenix.llm.httpx.post"))
 
+    def test_groq_headroom(self):
+        self.assertIsNone(self.limits.reserve("groq", 7001))
+        self.assertIsNotNone(self.limits.reserve("gemini", 7001))
+        for i in range(90):
+            self.now = i * 61
+            self.assertIsNotNone(self.limits.reserve("groq", 1))
+        self.assertIsNone(self.limits.reserve("groq", 1))
+
     def test_session_windows(self):
         os.environ.update(PHOENIX_SESSION_RPM="1", PHOENIX_SESSION_RPH="2")
         self.assertTrue(self.limits.admit("a"))
