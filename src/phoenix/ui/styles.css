@@ -12,20 +12,6 @@
     font-weight: 700;
     letter-spacing: -.055em;
 }
-.mark {
-    display: block;
-    aspect-ratio: 100 / 94;
-    background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 94'%3E%3Cpath fill='%23ffae62' d='M0 0 45 25 50 46 55 25 100 0 82 30 53 52 50 89 47 52 18 30Z'/%3E%3Cpath fill='%23ff7324' d='M10 31 44 55 47 77 33 54 21 52ZM90 31 56 55 53 77 67 54 79 52Z'/%3E%3Cpath fill='%23fff0d8' d='M46 19 49 11 56 10 62 15 54 14 50 30Z'/%3E%3C/svg%3E");
-}
-.brand .mark { width: 2.15rem; }
-.brand span {
-    border-left: 1px solid #343a43;
-    padding-left: 1rem;
-    margin-left: .3rem;
-    color: #a0adbd;
-    font: 500 .9rem sans-serif;
-    letter-spacing: .01em;
-}
 .intro {
     position: relative;
     isolation: isolate;
@@ -37,33 +23,15 @@
     background: radial-gradient(ellipse at 85% 90%, #642b14, transparent 44%),
                 linear-gradient(118deg, #171f29, #10141b 57%, #2b1d19);
 }
-.intro::before, .plume::before, .plume::after {
+.intro::before {
     content: "";
     position: absolute;
     z-index: -1;
     pointer-events: none;
-}
-.intro::before {
     inset: 0;
     background: radial-gradient(#ffac674d .85px, transparent 1px) 0 0 / 14px 14px;
     mask-image: linear-gradient(95deg, transparent 34%, black);
 }
-.plume {
-    position: absolute;
-    z-index: -1;
-    width: 21%;
-    right: 6%;
-    top: 50%;
-    transform: translateY(-47%);
-    filter: drop-shadow(0 8px 24px #fb681d44);
-}
-.plume::before, .plume::after {
-    inset: -21%;
-    border: 1px solid #ffc99930;
-    border-radius: 50%;
-    box-shadow: 0 0 0 25px #ff8e4210, 0 0 0 50px #ff8e420a;
-}
-.plume::after { inset: -59%; }
 .identity { font-size: .92rem; color: #c1cad6; }
 .identity strong {
     color: #ffb476;
@@ -126,7 +94,6 @@
     [data-testid="stMainBlockContainer"] { padding: 3.75rem 1rem 1.5rem; }
     .intro { margin-top: .35rem; }
     .intro p { max-width: 100%; }
-    .plume { opacity: .16; width: 48%; right: -7%; }
     .identity { font-size: .8rem; }
     .st-key-controls [data-testid="stCaptionContainer"] { display: none; }
     .st-key-suggestions button p { font-size: .85rem; }
