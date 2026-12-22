@@ -31,7 +31,7 @@ AGENTS = {
 
 def _header() -> tuple[str, str]:
     left, right = st.columns([3, 2], vertical_alignment="center")
-    left.html('<div class="brand"><i class="mark"></i>Phoenix<span>Research desk</span></div>')
+    left.html('<div class="brand">Phoenix</div>')
     symbol = right.selectbox(
         "Search company or ticker", list(SECURITIES), key="selected_symbol",
         format_func=lambda key: f"{key}  ·  {SECURITIES[key][0]}",
@@ -44,7 +44,6 @@ def _hero(symbol: str, exchange: str) -> None:
     name = SECURITIES[symbol][0]
     st.html(f"""
         <section class="intro">
-          <div class="plume mark"></div>
           <div class="identity"><strong>{symbol}</strong> {name} · {exchange}</div>
           <h1>Ask Phoenix<span>.</span></h1>
           <p>Explore financial news, understand filings and learn market terms.</p>
@@ -157,7 +156,6 @@ def render_chat() -> None:
     _hero(symbol, exchange)
     with st.container(horizontal=True, vertical_alignment="center", key="controls"):
         st.caption("RESEARCH CHAT")
-        instant = st.toggle("Instant replies", key="instant", help="Skip the typing animation.")
         if st.button("Clear chat", icon=":material/delete_sweep:"):
             history.clear()
     for previous, answer, refs in history:
@@ -168,7 +166,7 @@ def render_chat() -> None:
     with st.container(key="composer"):
         question = (st.chat_input(f"Ask about {symbol} or a financial concept…",
                                   key=f"question_{symbol}") or suggestion).strip()
-    st.caption("AI-generated research can contain errors. Check the sources. Keep personal financial details private.")
+    st.caption("AI can make mistakes, so check the sources and keep personal financial details private.")
     if not question:
         return
     state = PhoenixState(question=question, symbol=symbol, exchange=exchange,
@@ -187,5 +185,5 @@ def render_chat() -> None:
         answer, refs = _answer(state)
         history.append((question, answer, refs))
         del history[:-12]
-        with st.container(key="new_reply" if not instant else "instant_reply"):
-            _reply(answer, refs, animate=not instant)
+        with st.container(key="new_reply"):
+            _reply(answer, refs, animate=True)

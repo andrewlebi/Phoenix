@@ -13,7 +13,7 @@ if str(ROOT / "src") not in sys.path:
 from phoenix.ui.chat import render_chat
 
 
-st.set_page_config(page_title="Phoenix · Stock research", page_icon="🔥", layout="wide")
+st.set_page_config(page_title="Phoenix", page_icon="🐦", layout="wide")
 
 if "PHOENIX_MODE" not in os.environ:
     settings = dotenv_values(ROOT / ".env", interpolate=False)

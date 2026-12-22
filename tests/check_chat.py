@@ -109,10 +109,11 @@ class ChatTests(unittest.TestCase):
         self.post.assert_called_once()
         self.news.assert_called_once_with("What news was reported about NVDA?", "NVDA", "NASDAQ")
 
-    def test_instant(self):
-        self.app.toggle[0].set_value(True).run()
+    def test_history_skips_streaming(self):
+        self.assertFalse(self.app.toggle)
+        self.ask("Define ETF")
         with patch("phoenix.ui.chat._chunks") as chunks:
-            self.ask("Define ETF")
+            self.app.run()
             chunks.assert_not_called()
         self.assertIn("ETF means", self.app.chat_message[1].markdown[0].value)
 
