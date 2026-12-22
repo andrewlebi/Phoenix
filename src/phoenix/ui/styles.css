@@ -81,7 +81,10 @@
     box-shadow: 0 0 0 3px #ff833119;
 }
 [data-testid="stChatMessage"] { line-height: 1.65; }
-[data-testid="stChatMessage"] a { color: #8fc3ff; }
+[data-testid="stChatMessage"] a {
+    color: #8fc3ff;
+    text-decoration: none !important;
+}
 [data-testid="stChatMessage"] a:hover { color: #ffc087; }
 @keyframes phoenix-reveal {
     from { opacity: .3; transform: translateY(4px); }
