@@ -3,6 +3,8 @@ from typing import Literal, TypedDict
 
 import httpx
 
+from phoenix.safety.validation import ANSWER_SCHEMA
+
 
 Provider = Literal["gemini", "groq"]
 Status = Literal[
@@ -120,7 +122,11 @@ def _call_gemini(system_prompt: str, user_prompt: str) -> LLMResult:
     return _request("gemini", url, {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-        "generationConfig": {"maxOutputTokens": 1024},
+        "generationConfig": {
+            "maxOutputTokens": 1536,
+            "responseMimeType": "application/json",
+            "responseJsonSchema": ANSWER_SCHEMA,
+        },
     })
 
 
@@ -131,7 +137,11 @@ def _call_groq(system_prompt: str, user_prompt: str) -> LLMResult:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "max_completion_tokens": 1024,
+        "max_completion_tokens": 1536,
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "phoenix_answer", "strict": True, "schema": ANSWER_SCHEMA},
+        },
         "reasoning_effort": "low",
         "include_reasoning": False,
     })
