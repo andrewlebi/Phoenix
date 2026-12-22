@@ -76,7 +76,7 @@ class GuardrailTests(unittest.TestCase):
         self.draft(state("How did earnings compare with previously reported analyst expectations?"))
         self.gateway.assert_called_once()
         system, prompt = self.gateway.call_args.args
-        self.assertEqual(self.gateway.call_args.kwargs, {"eligible": ("groq",)})
+        self.assertEqual(self.gateway.call_args.kwargs, {"eligible": ("groq",), "session_id": "default"})
         self.assertEqual(system, SYSTEM_PROMPT)
         for label in ("Research:", "Mixed coverage:", "Missing evidence:", "Safety:", "Education:", "Causation:"):
             self.assertIn(label, system)

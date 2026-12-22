@@ -1,7 +1,8 @@
 import re
 from urllib.parse import quote, urlsplit
 
-from phoenix.safety.validation import Answer, LIMITATIONS
+from phoenix.safety.guardrails import input_issue
+from phoenix.safety.validation import Answer, Claim, LIMITATIONS
 
 
 SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
@@ -59,6 +60,43 @@ def render_answer(answer: Answer, sources: dict[int | str, dict]) -> tuple[str, 
         sentences.append(text + " , ".join(markers))
     sentences.extend(LIMITATIONS[code] for code in answer["limitations"])
     return " ".join(sentences), references
+
+
+def render_facts(sources: dict[int | str, dict], coverage: dict | None) -> tuple[str, list[str]]:
+    facts: list[Claim] = []
+    usable = {}
+    for key, source in sources.items():
+        kind = source["evidence_type"]
+        if kind != "glossary":
+            try:
+                _url(source)
+            except ValueError:
+                continue
+        if kind == "headline":
+            label = f"{source['publisher']} reported “{source['headline']}”"
+            if input_issue(label) or re.search(r"https?://|www\.", label, re.I):
+                continue
+        elif kind == "filing_metadata":
+            label = f"SEC EDGAR lists a {source['form']} filed on {source['filing_date']}"
+        else:
+            label = source["definition"]
+        usable[key] = source
+        facts.append(Claim(text=label, source_ids=[key]))
+    if not facts:
+        return "AI analysis is unavailable and I don’t have verified references to show.", []
+    if coverage and all(key in usable for key in coverage["source_ids"]):
+        articles = len(coverage["source_ids"])
+        stories = coverage["story_count"]
+        scored = coverage["scored_stories"]
+        label = (f"The sample includes {articles} {'article' if articles == 1 else 'articles'} "
+                 f"and {stories} distinct {'story' if stories == 1 else 'stories'}")
+        if coverage["news_sentiment"] is not None:
+            label += (f". News sentiment averaged {coverage['news_sentiment']:+.2f}"
+                      f" across {scored} scored {'story' if scored == 1 else 'stories'}")
+        facts.insert(0, Claim(text=label, source_ids=coverage["source_ids"]))
+    answer = Answer(claims=facts, limitations=[], insufficient_evidence=False)
+    text, refs = render_answer(answer, usable)
+    return f"AI analysis is temporarily unavailable. {text}", refs
 
 
 def show_sources(references: list[str]) -> None:

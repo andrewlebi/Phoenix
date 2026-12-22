@@ -9,7 +9,7 @@ from phoenix.llm import LLMResult, Provider, generate_response
 from phoenix.safety.guardrails import sensitive
 from phoenix.safety.validation import validate_answer
 from phoenix.tools.glossary import DEFINITIONS
-from phoenix.ui.citations import render_answer
+from phoenix.ui.citations import render_answer, render_facts
 
 
 SYSTEM_PROMPT = """You are Phoenix, a financial education assistant and stock market research tool.
@@ -110,7 +110,7 @@ def _coverage(data: dict, sources: list[dict], evidence: dict) -> dict | None:
 
 def _prepare(
     state: PhoenixState, approved_article_ids: frozenset[int],
-) -> tuple[str, dict[int | str, dict]] | None:
+) -> tuple[dict, dict[int | str, dict]] | None:
     route = supervisor_node(state)
     if route["route_status"] != "routed" or state.get("route_status") != "routed":
         return None
@@ -144,38 +144,44 @@ def _prepare(
                 if coverage:
                     payload["coverage"] = coverage
                     break
-    return json.dumps(payload), sources
+    return payload, sources
 
 
 def build_prompt(state: PhoenixState, approved_article_ids: frozenset[int] = frozenset()) -> str | None:
     prepared = _prepare(state, approved_article_ids)
-    return prepared[0] if prepared else None
+    return json.dumps(prepared[0]) if prepared else None
 
 
 def generate_draft(
     state: PhoenixState, *, eligible: tuple[Provider, ...],
     approved_article_ids: frozenset[int] = frozenset(),
-) -> tuple[LLMResult, dict[int | str, dict]] | None:
+    session_id: str = "default",
+) -> tuple[LLMResult, dict[int | str, dict], dict | None] | None:
     if not eligible:
         return None
     prepared = _prepare(state, approved_article_ids)
     if prepared is None:
         return None
-    prompt, sources = prepared
-    return generate_response(SYSTEM_PROMPT, prompt, eligible=eligible), sources
+    payload, sources = prepared
+    result = generate_response(SYSTEM_PROMPT, json.dumps(payload), eligible=eligible, session_id=session_id)
+    return result, sources, payload.get("coverage")
 
 
 def generate_answer(
     state: PhoenixState, *, eligible: tuple[Provider, ...],
     approved_article_ids: frozenset[int] = frozenset(),
+    session_id: str = "default",
 ) -> tuple[str, list[str]]:
-    draft = generate_draft(state, eligible=eligible, approved_article_ids=approved_article_ids)
+    draft = generate_draft(state, eligible=eligible, approved_article_ids=approved_article_ids,
+                           session_id=session_id)
     if draft is None:
         route = supervisor_node(state)
         if route["route_status"] != "routed":
             return route["route_message"] or "", []
         return "I don’t have enough permitted evidence to answer that reliably.", []
-    result, sources = draft
+    result, sources, coverage = draft
+    if result["status"] in ("rate_limited", "timeout", "unavailable"):
+        return render_facts(sources, coverage)
     if result["status"] != "success" or not result["content"]:
         return "I couldn’t generate a verified answer for this question.", []
     try:
