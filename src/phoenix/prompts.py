@@ -178,6 +178,8 @@ def generate_answer(
         route = supervisor_node(state)
         if route["route_status"] != "routed":
             return route["route_message"] or "", []
+        if any(finding["status"] == "error" for finding in state["findings"]):
+            return "Some research sources were unavailable. Please try again later.", []
         return "I don’t have enough permitted evidence to answer that reliably.", []
     result, sources, coverage = draft
     if result["status"] in ("rate_limited", "timeout", "unavailable"):
