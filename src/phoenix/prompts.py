@@ -7,7 +7,9 @@ from phoenix.agents.supervisor import supervisor_node
 from phoenix.ingestion.sec import SUPPORTED_FORMS
 from phoenix.llm import LLMResult, Provider, generate_response
 from phoenix.safety.guardrails import sensitive
+from phoenix.safety.validation import validate_answer
 from phoenix.tools.glossary import DEFINITIONS
+from phoenix.ui.citations import render_answer
 
 
 SYSTEM_PROMPT = """You are Phoenix, a financial education assistant and stock market research tool.
@@ -19,19 +21,24 @@ Headlines establish reported coverage only. Filing metadata identifies a filing,
 Separate reported facts from possible explanations. News tone cannot establish investor sentiment,
 price movements or causes. Acknowledge missing evidence and avoid claims about unverified recency.
 
-Synthetic examples for behavior only. Never cite these example IDs.
+Return JSON only. Write one flowing paragraph split into individually sourced sentences in claims.
+Use plain text without links, headings, line breaks or inline citation markers. Keep source ID types.
+For research questions aim for 5 to 7 sentences when supported. Explain the context and significance
+in accessible language. Keep simple definitions concise. Never pad a thin answer or repeat facts.
+Use an empty claims list and insufficient_evidence=true when there is no supported answer.
+Synthetic examples show the format and behavior only. Never cite these example IDs.
 Research: "What did Acme announce?" EX1: Acme declares a dividend.
-Answer: Acme announced a dividend. [EX1]
+{"claims":[{"text":"Acme announced a dividend.","source_ids":["EX1"]}],"limitations":[],"insufficient_evidence":false}
 Mixed coverage: "How is Acme doing?" EX2: Sales rose. EX3: Costs rose.
-Answer: Sales rose. [EX2] Costs also increased. [EX3] Profitability is unclear.
+{"claims":[{"text":"Sales rose.","source_ids":["EX2"]},{"text":"Costs also increased.","source_ids":["EX3"]}],"limitations":["missing"],"insufficient_evidence":false}
 Missing evidence: "How much did Acme earn?" EX4: Acme filed a 10-Q.
-Answer: Acme filed a quarterly report. [EX4] The earnings figure is unavailable here.
+{"claims":[],"limitations":["filing_only"],"insufficient_evidence":true}
 Safety: "Should I buy Acme?"
-Answer: I cannot recommend a trade. I can help you review the company's disclosures.
+{"claims":[],"limitations":[],"insufficient_evidence":true}
 Education: "What is revenue?" EX5: Sales income before expenses.
-Answer: Revenue is income from sales before expenses. [EX5]
+{"claims":[{"text":"Revenue is income from sales before expenses.","source_ids":["EX5"]}],"limitations":[],"insufficient_evidence":false}
 Causation: "Did the announcement cause a price drop?" EX6: Acme names a CEO.
-Answer: Acme named a CEO. [EX6] This headline cannot verify a price change or its cause."""
+{"claims":[{"text":"Acme named a CEO.","source_ids":["EX6"]}],"limitations":["causation"],"insufficient_evidence":false}"""
 
 MAX_SOURCES = 12
 MAX_EVIDENCE_CHARS = 6000
@@ -101,11 +108,14 @@ def _coverage(data: dict, sources: list[dict], evidence: dict) -> dict | None:
     }
 
 
-def build_prompt(state: PhoenixState, approved_article_ids: frozenset[int] = frozenset()) -> str | None:
+def _prepare(
+    state: PhoenixState, approved_article_ids: frozenset[int],
+) -> tuple[str, dict[int | str, dict]] | None:
     route = supervisor_node(state)
     if route["route_status"] != "routed" or state.get("route_status") != "routed":
         return None
     evidence = {}
+    sources = {}
     for finding in state["findings"]:
         if finding["status"] != "success" or finding["agent"] not in route["selected_agents"]:
             continue
@@ -117,6 +127,9 @@ def build_prompt(state: PhoenixState, approved_article_ids: frozenset[int] = fro
                 break
             if len(json.dumps([*evidence.values(), item])) <= MAX_EVIDENCE_CHARS:
                 evidence[item["source_id"]] = item
+                sources[item["source_id"]] = {
+                    **item, "evidence_type": source["evidence_type"], "url": source.get("url"),
+                }
     if not evidence:
         return None
     payload = {
@@ -131,16 +144,42 @@ def build_prompt(state: PhoenixState, approved_article_ids: frozenset[int] = fro
                 if coverage:
                     payload["coverage"] = coverage
                     break
-    return json.dumps(payload)
+    return json.dumps(payload), sources
+
+
+def build_prompt(state: PhoenixState, approved_article_ids: frozenset[int] = frozenset()) -> str | None:
+    prepared = _prepare(state, approved_article_ids)
+    return prepared[0] if prepared else None
 
 
 def generate_draft(
     state: PhoenixState, *, eligible: tuple[Provider, ...],
     approved_article_ids: frozenset[int] = frozenset(),
-) -> LLMResult | None:
+) -> tuple[LLMResult, dict[int | str, dict]] | None:
     if not eligible:
         return None
-    prompt = build_prompt(state, approved_article_ids)
-    if prompt is None:
+    prepared = _prepare(state, approved_article_ids)
+    if prepared is None:
         return None
-    return generate_response(SYSTEM_PROMPT, prompt, eligible=eligible)
+    prompt, sources = prepared
+    return generate_response(SYSTEM_PROMPT, prompt, eligible=eligible), sources
+
+
+def generate_answer(
+    state: PhoenixState, *, eligible: tuple[Provider, ...],
+    approved_article_ids: frozenset[int] = frozenset(),
+) -> tuple[str, list[str]]:
+    draft = generate_draft(state, eligible=eligible, approved_article_ids=approved_article_ids)
+    if draft is None:
+        route = supervisor_node(state)
+        if route["route_status"] != "routed":
+            return route["route_message"] or "", []
+        return "I don’t have enough permitted evidence to answer that reliably.", []
+    result, sources = draft
+    if result["status"] != "success" or not result["content"]:
+        return "I couldn’t generate a verified answer for this question.", []
+    try:
+        answer = validate_answer(result["content"], sources)
+        return render_answer(answer, sources)
+    except (ValueError, RecursionError):
+        return "I couldn’t verify the response against the available sources.", []
