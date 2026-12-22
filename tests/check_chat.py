@@ -1,0 +1,153 @@
+import json
+import os
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from streamlit.testing.v1 import AppTest
+
+from phoenix.agents import specialists
+from phoenix.safety.rate_limits import RateLimits
+from phoenix.tools._common import result
+from phoenix.ui.chat import _chunks
+
+
+APP = Path(__file__).resolve().parents[1] / "app.py"
+
+
+def reply(text, key):
+    content = json.dumps({
+        "claims": [{"text": text, "source_ids": [key]}],
+        "limitations": [], "insufficient_evidence": False,
+    })
+    return httpx.Response(200, json={"choices": [
+        {"finish_reason": "stop", "message": {"content": content}},
+    ]})
+
+
+class ChatTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, {
+            "PHOENIX_MODE": "public", "GROQ_API_KEY": "fake", "PHOENIX_APPROVED_ARTICLE_IDS": "34",
+            "LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING_V2": "false",
+        }))
+        self.budget = self.enterContext(patch("phoenix.llm.LIMITS", RateLimits()))
+        self.post = self.enterContext(patch("phoenix.llm.httpx.post", return_value=reply(
+            "ETF means exchange-traded fund.", "glossary:etf"
+        )))
+        self.enterContext(patch("phoenix.ui.chat.sleep"))
+        for tool in ("search_sec_filings", "get_news_sentiment", "get_news_coverage",
+                     "get_top_stories", "get_market_context"):
+            self.enterContext(patch.object(specialists, tool, return_value=result("no_results")))
+        self.news = self.enterContext(patch.object(specialists, "search_company_news", return_value=result(
+            "success", sources=[{"source_id": 34, "headline": "Sales rose", "publisher": "Example",
+                                 "url": "https://example.org/report", "evidence_type": "headline"}],
+        )))
+        self.app = AppTest.from_file(str(APP), default_timeout=12).run()
+        self.assertFalse(self.app.exception)
+
+    def ask(self, text):
+        self.app.chat_input[0].set_value(text).run()
+        self.assertFalse(self.app.exception)
+
+    def test_blank(self):
+        for text in ("", "   ", "\t\n"):
+            self.ask(text)
+        self.assertFalse(self.app.chat_message)
+        self.post.assert_not_called()
+
+    def test_session_and_selection(self):
+        self.assertEqual(len(self.app.selectbox[0].options), 6)
+        self.ask("What is an ETF?")
+        visitor = self.app.session_state.session_id
+        self.assertEqual(len(self.app.chat_message), 2)
+        self.app.selectbox[0].select("MSFT").run()
+        self.assertFalse(self.app.chat_message)
+        self.app.selectbox[0].select("NVDA").run()
+        self.assertEqual(len(self.app.chat_message), 2)
+        self.assertEqual(self.app.session_state.session_id, visitor)
+        self.assertEqual(len(self.budget.sessions[visitor]), 1)
+        self.post.assert_called_once()
+
+    def test_new_session(self):
+        self.ask("Define ETF")
+        other = AppTest.from_file(str(APP)).run()
+        self.assertNotEqual(self.app.session_state.session_id, other.session_state.session_id)
+        self.assertFalse(other.chat_message)
+
+    def test_conflicting_company(self):
+        self.ask("Show the news about Microsoft")
+        self.assertIn("MSFT", self.app.info[0].value)
+        self.post.assert_not_called()
+        self.news.assert_not_called()
+
+    def test_clear(self):
+        self.ask("Define ETF")
+        self.app.button[0].click().run()
+        self.assertFalse(self.app.chat_message)
+        self.assertEqual(len(self.budget.sessions[self.app.session_state.session_id]), 1)
+
+    def test_restricted_and_private(self):
+        for question in ("Should I buy NVDA?", "Show news and my account balance is $100"):
+            self.ask(question)
+            self.assertTrue(self.app.info)
+        self.assertFalse(self.app.chat_message)
+        self.assertNotIn("balance", str(self.app.session_state.conversations))
+        self.post.assert_not_called()
+        self.news.assert_not_called()
+
+    def test_suggestion_and_rerun(self):
+        self.post.return_value = reply("Sales rose.", 34)
+        self.app.button(key="suggest_Recent news").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertIn("Research details", self.app.status[0].label)
+        self.assertEqual(self.app.expander[0].label, "Sources (1)")
+        for _ in range(2):
+            self.assertIn("Sales rose.[¹](https://example.org/report)", self.app.chat_message[1].markdown[0].value)
+            self.app.run()
+        self.post.assert_called_once()
+        self.news.assert_called_once_with("What news was reported about NVDA?", "NVDA", "NASDAQ")
+
+    def test_history_skips_streaming(self):
+        self.assertFalse(self.app.toggle)
+        self.ask("Define ETF")
+        with patch("phoenix.ui.chat._chunks") as chunks:
+            self.app.run()
+            chunks.assert_not_called()
+        self.assertIn("ETF means", self.app.chat_message[1].markdown[0].value)
+
+    def test_chunks(self):
+        text = "Sales rose.[¹](https://example.org/report) Costs fell."
+        chunks = list(_chunks(text))
+        self.assertEqual("".join(chunks), text)
+        self.assertIn("rose.[¹](https://example.org/report) ", chunks)
+
+    def test_outage(self):
+        self.post.return_value = httpx.Response(503)
+        self.ask("What is the news for NVDA?")
+        self.assertIn("temporarily unavailable", self.app.chat_message[1].markdown[0].value)
+        self.assertEqual(len(self.app.expander), 1)
+
+    def test_news_requires_approval(self):
+        os.environ.pop("PHOENIX_APPROVED_ARTICLE_IDS")
+        self.ask("Show NVDA news")
+        self.assertIn("permitted evidence", self.app.chat_message[1].markdown[0].value)
+        self.post.assert_not_called()
+
+    def test_offline_definition(self):
+        os.environ.pop("GROQ_API_KEY")
+        self.ask("Define ETF")
+        self.assertIn("exchange-traded fund", self.app.chat_message[1].markdown[0].value)
+        self.post.assert_not_called()
+
+    def test_interrupted(self):
+        with patch("phoenix.ui.chat.workflow.stream", side_effect=RuntimeError("private")):
+            self.ask("Define ETF")
+        self.assertNotIn("private", str(self.app.session_state.conversations))
+        self.assertIn("try again", self.app.chat_message[1].markdown[0].value)
+        self.post.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
