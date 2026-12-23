@@ -2,9 +2,6 @@ import csv
 from collections import Counter
 from pathlib import Path
 
-from training.collect import DATA
-from training.sources import read_rows
-
 
 LABELS = (
     "earnings_guidance", "analyst_ratings", "product_launch", "deals_partnerships",
@@ -43,5 +40,8 @@ def review(rows: list[dict], path: Path) -> Counter:
 
 
 if __name__ == "__main__":
+    from training.collect import DATA
+    from training.sources import read_rows
+
     candidates = read_rows(DATA / "processed" / "synthetic_us_candidates_10000.jsonl")
     print(review(candidates, DATA / "review" / "synthetic_10000.csv"))
