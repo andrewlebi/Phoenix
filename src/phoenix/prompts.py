@@ -9,7 +9,7 @@ from phoenix.llm import LLMResult, Provider, generate_response
 from phoenix.safety.guardrails import sensitive
 from phoenix.safety.validation import validate_answer
 from phoenix.tools.glossary import DEFINITIONS
-from phoenix.ui.citations import render_answer, render_facts
+from phoenix.ui.citations import Evidence, render_answer, render_facts
 
 
 SYSTEM_PROMPT = """You are Phoenix, a financial education assistant and stock market research tool.
@@ -171,6 +171,7 @@ def generate_answer(
     state: PhoenixState, *, eligible: tuple[Provider, ...],
     approved_article_ids: frozenset[int] = frozenset(),
     session_id: str = "default",
+    evidence: Evidence | None = None,
 ) -> tuple[str, list[str]]:
     draft = generate_draft(state, eligible=eligible, approved_article_ids=approved_article_ids,
                            session_id=session_id)
@@ -182,12 +183,14 @@ def generate_answer(
             return "Some research sources were unavailable. Please try again later.", []
         return "I don’t have enough permitted evidence to answer that reliably.", []
     result, sources, coverage = draft
+    if evidence is not None and coverage:
+        evidence.coverage = coverage
     if result["status"] in ("rate_limited", "timeout", "unavailable"):
-        return render_facts(sources, coverage)
+        return render_facts(sources, coverage, evidence=evidence)
     if result["status"] != "success" or not result["content"]:
         return "I couldn’t generate a verified answer for this question.", []
     try:
         answer = validate_answer(result["content"], sources)
-        return render_answer(answer, sources)
+        return render_answer(answer, sources, evidence=evidence)
     except (ValueError, RecursionError):
         return "I couldn’t verify the response against the available sources.", []

@@ -1,4 +1,5 @@
 import re
+from dataclasses import dataclass, field
 from urllib.parse import quote, urlsplit
 
 from phoenix.safety.guardrails import input_issue
@@ -28,7 +29,15 @@ def _url(source: dict) -> str:
     return quote(url, safe=":/?#&=%+;,@-._~")
 
 
-def render_answer(answer: Answer, sources: dict[int | str, dict]) -> tuple[str, list[str]]:
+@dataclass
+class Evidence:
+    sources: dict[int | str, dict] = field(default_factory=dict)
+    coverage: dict | None = None
+
+
+def render_answer(
+    answer: Answer, sources: dict[int | str, dict], *, evidence: Evidence | None = None,
+) -> tuple[str, list[str]]:
     if answer["insufficient_evidence"]:
         return "I don’t have enough evidence to answer that reliably.", []
     numbers = {}
@@ -59,10 +68,14 @@ def render_answer(answer: Answer, sources: dict[int | str, dict]) -> tuple[str, 
             text += "."
         sentences.append(text + " , ".join(markers))
     sentences.extend(LIMITATIONS[code] for code in answer["limitations"])
+    if evidence is not None:
+        evidence.sources = {key: sources[key].copy() for key in numbers}
     return " ".join(sentences), references
 
 
-def render_facts(sources: dict[int | str, dict], coverage: dict | None) -> tuple[str, list[str]]:
+def render_facts(
+    sources: dict[int | str, dict], coverage: dict | None, *, evidence: Evidence | None = None,
+) -> tuple[str, list[str]]:
     facts: list[Claim] = []
     usable = {}
     for key, source in sources.items():
@@ -95,7 +108,7 @@ def render_facts(sources: dict[int | str, dict], coverage: dict | None) -> tuple
                       f" across {scored} scored {'story' if scored == 1 else 'stories'}")
         facts.insert(0, Claim(text=label, source_ids=coverage["source_ids"]))
     answer = Answer(claims=facts, limitations=[], insufficient_evidence=False)
-    text, refs = render_answer(answer, usable)
+    text, refs = render_answer(answer, usable, evidence=evidence)
     return f"AI analysis is temporarily unavailable. {text}", refs
 
 
