@@ -37,6 +37,7 @@ class ChatTests(unittest.TestCase):
             "ETF means exchange-traded fund.", "glossary:etf"
         )))
         self.enterContext(patch("phoenix.ui.chat.sleep"))
+        self.enterContext(patch("phoenix.ui.news._load_articles", return_value=[]))
         for tool in ("search_sec_filings", "get_news_sentiment", "get_news_coverage",
                      "get_top_stories", "get_market_context"):
             self.enterContext(patch.object(specialists, tool, return_value=result("no_results")))
