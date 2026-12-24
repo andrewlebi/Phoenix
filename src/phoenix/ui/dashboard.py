@@ -1,5 +1,6 @@
 import streamlit as st
 
+from phoenix.ui.charts import price_chart
 from phoenix.ui.chat import SECURITIES, render_chat
 
 
@@ -25,8 +26,9 @@ def render_dashboard() -> None:
     """)
     with st.container(key="dashboard"):
         market, research = st.columns([3, 2], gap="medium")
-        with market:
-            st.subheader("Market overview")
+        with market, st.container(border=True):
+            st.subheader("Price chart")
+            price_chart(symbol)
         with research, st.container(border=True, key="research"):
             st.subheader("Ask Phoenix")
             render_chat(symbol, exchange)
