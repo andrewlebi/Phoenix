@@ -12,7 +12,8 @@ from phoenix.agents.supervisor import supervisor_node
 from phoenix.llm import MODES
 from phoenix.prompts import generate_answer
 from phoenix.tools.glossary import DEFINITIONS, glossary_key
-from phoenix.ui.citations import render_answer, show_sources
+from phoenix.ui.citations import Evidence, render_answer, show_sources
+from phoenix.ui.memory import Turn, follow_up, remember
 
 
 SECURITIES = {
@@ -97,15 +98,11 @@ def _research(state: PhoenixState, status) -> PhoenixState:
     return state
 
 
-def _answer(state: PhoenixState) -> tuple[str, list[str]]:
+def _answer(state: PhoenixState, approved: frozenset[int], evidence: Evidence) -> tuple[str, list[str]]:
     with st.status("Checking sources…", expanded=True) as status:
         try:
             output = _research(state, status)
             status.update(label="Checking evidence and preparing an answer…")
-            approved = frozenset(
-                int(key) for key in os.getenv("PHOENIX_APPROVED_ARTICLE_IDS", "").split(",")
-                if re.fullmatch(r"[1-9]\d{0,18}", key.strip())
-            )
             providers = MODES.get(os.getenv("PHOENIX_MODE", ""), ())
             term = glossary_key(state["question"])
             if term in DEFINITIONS and (not providers or not os.getenv(f"{providers[0].upper()}_API_KEY")):
@@ -114,11 +111,13 @@ def _answer(state: PhoenixState) -> tuple[str, list[str]]:
                     {"claims": [{"text": DEFINITIONS[term], "source_ids": [key]}],
                      "limitations": [], "insufficient_evidence": False},
                     {key: {"evidence_type": "glossary", "term": term, "definition": DEFINITIONS[term]}},
+                    evidence=evidence,
                 )
             else:
                 answer = generate_answer(
                     output, eligible=providers, approved_article_ids=approved,
                     session_id=st.session_state.session_id,
+                    evidence=evidence,
                 )
         except Exception:
             status.update(label="Research interrupted", state="error", expanded=False)
@@ -153,14 +152,16 @@ def render_chat() -> None:
         st.session_state.conversations = {}
     symbol, exchange = _header()
     history = st.session_state.conversations.setdefault((symbol, exchange), [])
+    if history and isinstance(history[0], tuple):
+        history[:] = [Turn(*record, evidence=None) for record in history]
     _hero(symbol, exchange)
     with st.container(horizontal=True, vertical_alignment="center", key="controls"):
         st.caption("RESEARCH CHAT")
         if st.button("Clear chat", icon=":material/delete_sweep:"):
             history.clear()
-    for previous, answer, refs in history:
-        _question(previous)
-        _reply(answer, refs)
+    for turn in history:
+        _question(turn.question)
+        _reply(turn.answer, turn.refs)
     pending = st.container()
     suggestion = _suggestions(symbol)
     with st.container(key="composer"):
@@ -173,7 +174,7 @@ def render_chat() -> None:
                          selected_agents=[], findings=[])
     route = supervisor_node(state)
     with pending:
-        if route["route_status"] != "routed":
+        if route["route_status"] in ("unsupported", "ignored"):
             if route["route_message"]:
                 st.info(route["route_message"])
             return
@@ -181,9 +182,20 @@ def render_chat() -> None:
         if other:
             st.info(f"This chat covers {symbol}. Select {other} above to research it separately.")
             return
+        approved = frozenset(
+            int(key) for key in os.getenv("PHOENIX_APPROVED_ARTICLE_IDS", "").split(",")
+            if re.fullmatch(r"[1-9]\d{0,18}", key.strip())
+        )
+        evidence = Evidence()
+        resolved = follow_up(question, history, approved, evidence)
+        if resolved is None and route["route_status"] != "routed":
+            st.info(route["route_message"])
+            return
+        if resolved is not None and not resolved[1]:
+            st.info(resolved[0])
+            return
         _question(question)
-        answer, refs = _answer(state)
-        history.append((question, answer, refs))
-        del history[:-12]
+        answer, refs = resolved or _answer(state, approved, evidence)
+        remember(history, Turn(question, answer, refs, evidence if refs else Evidence()))
         with st.container(key="new_reply"):
             _reply(answer, refs, animate=True)
