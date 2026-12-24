@@ -15,6 +15,11 @@ DEFINITIONS = {
     "tariff": "A tax on imported goods.",
     "earnings guidance": "Management's estimate of future earnings, which may change.",
     "sec filing": "A document submitted to the US Securities and Exchange Commission.",
+    "10-q": "Form 10-Q is a quarterly report with financial statements and management discussion.",
+    "10-k": "Form 10-K is an annual report with audited financial statements and business risks.",
+    "8-k": "Form 8-K is a current report about a significant company event.",
+    "dividend frequency": "Dividends may be quarterly, monthly, annual or irregular. Payments are not guaranteed.",
+    "news sentiment score": "Phoenix averages headline scores within each story, then averages scored stories equally.",
     "bullish": "Expecting prices to rise.",
     "bearish": "Expecting prices to fall.",
 }
@@ -30,6 +35,8 @@ def glossary_key(question: str) -> str:
     key = " ".join(question.casefold().replace("’", "'").replace("-", " ").split()).rstrip("?.!")
     key = re.sub(r"^what does (.+) mean$", r"\1", key)
     key = re.sub(r"^(?:what is|what's|what are|define|explain) (?:an? |the )?", "", key)
+    if key.removeprefix("form ") in ("10 q", "10 k", "8 k"):
+        return key.removeprefix("form ").replace(" ", "-")
     return ALIASES.get(key, key)
 
 
