@@ -55,7 +55,9 @@ def timeline(stories: list[dict]) -> go.Figure:
     chart.update_layout(
         height=250, margin=dict(l=0, r=0, t=0, b=0), hovermode="x unified",
         legend=dict(orientation="h", y=1.16), xaxis=dict(type="date", tickformat="%b %d"),
-        yaxis=dict(rangemode="tozero", tickformat="d", dtick=1 if len(stories)<10 else None),
+        yaxis=dict(rangemode="tozero", tickformat="d", dtick=1 if len(stories) < 10 else None),
         yaxis2=dict(overlaying="y", side="right", range=[-1.1, 1.1], showgrid=False),
     )
+    if len(days) <= 7:
+        chart.update_xaxes(tickvals=days)
     return chart

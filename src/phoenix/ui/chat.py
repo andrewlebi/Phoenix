@@ -124,6 +124,13 @@ def _reply(answer: str, refs: list[str], animate: bool = False) -> None:
         show_sources(refs)
 
 
+def approved_articles() -> frozenset[int]:
+    return frozenset(
+        int(key) for key in os.getenv("PHOENIX_APPROVED_ARTICLE_IDS", "").split(",")
+        if re.fullmatch(r"[1-9]\d{0,18}", key.strip()) and int(key) < 2**63
+    )
+
+
 def render_chat(symbol: str, exchange: str) -> None:
     if "session_id" not in st.session_state:
         st.session_state.session_id = uuid4().hex
@@ -132,7 +139,7 @@ def render_chat(symbol: str, exchange: str) -> None:
     if history and isinstance(history[0], tuple):
         history[:] = [Turn(*record, evidence=None) for record in history]
     with st.container(horizontal=True, vertical_alignment="center", key="controls"):
-        st.caption("RESEARCH CHAT")
+        st.caption("AI RESEARCH CHAT")
         if st.button("Clear chat", icon=":material/delete_sweep:"):
             history.clear()
     for turn in history:
@@ -158,10 +165,7 @@ def render_chat(symbol: str, exchange: str) -> None:
         if other:
             st.info(f"This chat covers {symbol}. Select {other} above to research it separately.")
             return
-        approved = frozenset(
-            int(key) for key in os.getenv("PHOENIX_APPROVED_ARTICLE_IDS", "").split(",")
-            if re.fullmatch(r"[1-9]\d{0,18}", key.strip())
-        )
+        approved = approved_articles()
         evidence = Evidence()
         resolved = follow_up(question, history, approved, evidence)
         if resolved is None and route["route_status"] != "routed":
