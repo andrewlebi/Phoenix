@@ -30,28 +30,6 @@ AGENTS = {
 }
 
 
-def _header() -> tuple[str, str]:
-    left, right = st.columns([3, 2], vertical_alignment="center")
-    left.html('<div class="brand">Phoenix</div>')
-    symbol = right.selectbox(
-        "Search company or ticker", list(SECURITIES), key="selected_symbol",
-        format_func=lambda key: f"{key}  ·  {SECURITIES[key][0]}",
-        icon=":material/search:", label_visibility="collapsed",
-    )
-    return symbol, SECURITIES[symbol][1]
-
-
-def _hero(symbol: str, exchange: str) -> None:
-    name = SECURITIES[symbol][0]
-    st.html(f"""
-        <section class="intro">
-          <div class="identity"><strong>{symbol}</strong> {name} · {exchange}</div>
-          <h1>Ask Phoenix<span>.</span></h1>
-          <p>Explore financial news, understand filings and learn market terms.</p>
-        </section>
-    """)
-
-
 def _suggestions(symbol: str) -> str:
     etf = symbol in ("SPY", "QQQ")
     options = [
@@ -146,15 +124,13 @@ def _reply(answer: str, refs: list[str], animate: bool = False) -> None:
         show_sources(refs)
 
 
-def render_chat() -> None:
+def render_chat(symbol: str, exchange: str) -> None:
     if "session_id" not in st.session_state:
         st.session_state.session_id = uuid4().hex
         st.session_state.conversations = {}
-    symbol, exchange = _header()
     history = st.session_state.conversations.setdefault((symbol, exchange), [])
     if history and isinstance(history[0], tuple):
         history[:] = [Turn(*record, evidence=None) for record in history]
-    _hero(symbol, exchange)
     with st.container(horizontal=True, vertical_alignment="center", key="controls"):
         st.caption("RESEARCH CHAT")
         if st.button("Clear chat", icon=":material/delete_sweep:"):
