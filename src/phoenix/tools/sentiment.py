@@ -13,7 +13,7 @@ SENTIMENT_MODEL = "ProsusAI/finbert"
 ARTICLE_LIMIT = 100
 
 
-def _load_articles(symbol: str, exchange: str) -> list[dict]:
+def _load_articles(symbol: str, exchange: str, approved: frozenset[int] | None = None) -> list[dict]:
     with reader() as conn:
         register_vector(conn)
         with conn.cursor(row_factory=dict_row) as cursor:
@@ -26,10 +26,12 @@ def _load_articles(symbol: str, exchange: str) -> list[dict]:
                 JOIN public.article_tickers link ON link.article_id = a.id
                 JOIN public.tickers t ON t.id = link.ticker_id
                 WHERE t.symbol = %s AND t.exchange = %s
+                  AND (%s OR a.id = ANY(%s::bigint[]))
                 ORDER BY a.published_at DESC NULLS LAST, a.id DESC
                 LIMIT %s
                 """,
-                (EMBEDDING_MODEL, SENTIMENT_MODEL, symbol, exchange, ARTICLE_LIMIT),
+                (EMBEDDING_MODEL, SENTIMENT_MODEL, symbol, exchange,
+                 approved is None, sorted(approved or ()), ARTICLE_LIMIT),
             )
             rows = cursor.fetchall()
     for row in rows:
