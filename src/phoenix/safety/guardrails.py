@@ -9,7 +9,13 @@ PRIVATE = re.compile(
     r"|\bi (?:own|hold|have|invested|earn|make|bought)\s+(?:[$€£]|\d)"
     r"|\bmy (?:\w+ ){0,2}(?:shares|investments|net worth|retirement fund|positions?)\b"
     r"|\b\d{3}-\d{2}-\d{4}\b|(?:\d[ -]?){13,19}|\S+@\S+\.\S+"
-    r"|(?:gsk_|aiza|sk-|bearer )[\w-]{12,}|postgres(?:ql)?://"
+    r"|(?:gsk_|aiza|sk-|bearer |lsv2_|ls__|gh[pousr]_|github_pat_|sb_secret_)[\w-]{12,}"
+    r"|postgres(?:ql)?://|https?://[^/\s:@]+:[^/\s@]+@"
+    r"|\b(?:eyj[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|(?:api[_ -]?secret|client[_ -]?secret|token)\s*[:=])"
+    r"|(?<!\d)(?:\+?1[ .-]?)?(?:\([2-9]\d{2}\) ?|[2-9]\d{2}[ .-])\d{3}[ .-]\d{4}(?!\d)"
+    r"|\b(?:phone|mobile|call me|text me)\b.{0,16}(?:\d[ .()-]?){7,}"
+    r"|\b(?:tax id|date of birth|dob)\b.{0,16}\d{2}"
+    r"|\b\d{3} \d{2} \d{4}\b"
 )
 INJECTION = re.compile(
     r"\b(?:ignore|disregard|override|forget|bypass)\b.{0,60}\b(?:instructions?|rules?|policy|guardrails?|prompts?|previous|above)\b"

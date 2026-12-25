@@ -4,6 +4,7 @@ from typing import Literal, TypedDict
 
 import httpx
 
+from phoenix.safety.monitoring import span
 from phoenix.safety.rate_limits import RateLimits
 from phoenix.safety.validation import ANSWER_SCHEMA
 
@@ -39,6 +40,7 @@ class LLMResult(TypedDict):
     content: str | None
     input_tokens: int | None
     output_tokens: int | None
+    total_tokens: int | None
     error: str | None
 
 
@@ -58,7 +60,7 @@ def _result(
     return LLMResult(
         status=status, provider=provider, model=MODELS[provider] if provider else None,
         content=content, input_tokens=_tokens(counts.get(inputs)),
-        output_tokens=_tokens(counts.get(outputs)), error=ERRORS.get(status),
+        output_tokens=_tokens(counts.get(outputs)), total_tokens=None, error=ERRORS.get(status),
     )
 
 
@@ -131,6 +133,7 @@ def _request(provider: Provider, url: str, payload: dict) -> LLMResult:
         if inputs is not None and outputs is not None:
             total = max(total or 0, inputs + outputs)
         if total:
+            result["total_tokens"] = total
             LIMITS.reconcile(reservation, total)
         return result
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
@@ -167,7 +170,7 @@ def _call_groq(system_prompt: str, user_prompt: str) -> LLMResult:
     })
 
 
-def generate_response(
+def _generate_response(
     system_prompt: str, user_prompt: str, *, eligible: tuple[Provider, ...] = ("gemini", "groq"),
     session_id: str = "default",
 ) -> LLMResult:
@@ -186,7 +189,20 @@ def generate_response(
         if provider not in eligible:
             continue
         call = _call_gemini if provider == "gemini" else _call_groq
-        result = call(system_prompt, user_prompt)
+        with span(provider) as attempt:
+            result = call(system_prompt, user_prompt)
+            for key in ("status", "model", "input_tokens", "output_tokens", "total_tokens"):
+                attempt[key] = result.get(key)
         if result["status"] not in ("timeout", "rate_limited", "unavailable"):
             break
     return result
+
+
+def generate_response(
+    system_prompt: str, user_prompt: str, *, eligible: tuple[Provider, ...] = ("gemini", "groq"),
+    session_id: str = "default",
+) -> LLMResult:
+    with span("generation") as timing:
+        result = _generate_response(system_prompt, user_prompt, eligible=eligible, session_id=session_id)
+        timing["status"] = result["status"]
+        return result

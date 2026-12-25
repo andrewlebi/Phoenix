@@ -6,6 +6,7 @@ from phoenix.agents.state import PhoenixState
 from phoenix.agents.supervisor import supervisor_node
 from phoenix.ingestion.sec import SUPPORTED_FORMS
 from phoenix.llm import LLMResult, Provider, generate_response
+from phoenix.safety.monitoring import span
 from phoenix.safety.guardrails import normalized, sensitive
 from phoenix.safety.validation import validate_answer
 from phoenix.tools.glossary import DEFINITIONS, EDUCATION_LINKS
@@ -329,8 +330,11 @@ def generate_answer(
 
 def _verified_reply(content: str, sources: dict, evidence: Evidence | None) -> tuple[str, list[str]]:
     try:
-        answer = validate_answer(content, sources)
-        reply = render_answer(answer, sources, evidence=evidence)
+        with span("validation") as validation:
+            answer = validate_answer(content, sources)
+            reply = render_answer(answer, sources, evidence=evidence)
+            if answer.get("insufficient_evidence"):
+                validation["status"] = "insufficient_evidence"
         if evidence is not None and reply[1]:
             evidence.method = "AI-generated answer"
         return reply
