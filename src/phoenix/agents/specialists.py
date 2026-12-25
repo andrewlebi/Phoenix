@@ -76,6 +76,8 @@ def events_agent(state: PhoenixState) -> SpecialistUpdate:
         r"\b(news|headlines?|happening|going on|updates?|developments?|sentiment|tone)\b",
         state["question"], re.I,
     ) and not re.search(r"\b(sec|filings?|10-?[kq]|8-?k)\b", state["question"], re.I):
+        if "sentiment_sample" in state:
+            return _run("events", {"recent_report": lambda: state["sentiment_sample"]})
         return _run("events", {"recent_report": partial(recent_report, symbol, exchange, state["news_ids"])})
     calls = _news_calls(state)
     if symbol:
@@ -89,6 +91,8 @@ def sentiment_agent(state: PhoenixState) -> SpecialistUpdate:
     symbol, exchange = state.get("symbol"), state.get("exchange")
     if not symbol or not exchange:
         return _run("sentiment", {"get_news_sentiment": _missing_security})
+    if "sentiment_sample" in state:
+        return _run("sentiment", {"get_news_sentiment": lambda: state["sentiment_sample"]})
     if state.get("news_ids"):
         return _run("sentiment", {
             "get_news_sentiment": partial(recent_report, symbol, exchange, state["news_ids"])

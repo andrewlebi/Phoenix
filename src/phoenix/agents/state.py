@@ -33,5 +33,7 @@ class PhoenixState(TypedDict):
     findings: Annotated[list[Finding], add]
     sources: NotRequired[list[dict]]
     news_ids: NotRequired[frozenset[int]]
+    sentiment_sample: NotRequired[dict]
+    sentiment_scope: NotRequired[str]
     route_status: NotRequired[RouteStatus]
     route_message: NotRequired[str | None]
