@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass
 
+from phoenix.ingestion.disclosures import BRIEFS
 from phoenix.safety.guardrails import input_issue, normalized
 from phoenix.tools.glossary import DEFINITIONS
 from phoenix.ui.citations import Evidence, render_answer
@@ -11,7 +12,7 @@ CONTEXT_TURNS = 6
 CLARIFY = "Which source or financial term do you mean? Please name it or give its citation number."
 ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
 REFERENCE = re.compile(
-    r"(?:(?:explain|show|tell me more about|what about|what did|what does|summarize) )?"
+    r"(?:(?:explain|show|tell me more about|what about|what did|what does|what was|summarize|expand on) )?"
     r"(?:the )?(?:(source|citation|article|filing) )?#?"
     r"(" + "|".join(ORDINALS) + r"|\d{1,2})(?: (one|source|citation|article|filing))?"
     r"(?: disclose| report| say| mean)?"
@@ -24,6 +25,7 @@ class Turn:
     answer: str
     refs: list[str]
     evidence: Evidence | None
+    method: str = ""
 
 
 def remember(history: list[Turn], turn: Turn) -> None:
@@ -42,13 +44,24 @@ def _reply(sources: dict, output: Evidence) -> tuple[str, list[str]]:
     for key, source in sources.items():
         kind = source["evidence_type"]
         if kind == "filing_metadata":
-            label = (f"The earlier citation was Form {source['form']} filed on {source['filing_date']}. "
-                     "The filing metadata does not establish what the document disclosed")
+            label = f"Form {source['form']} was filed on {source['filing_date']}. "
+            if source.get("report_date") and source["form"] in ("10-Q", "10-K"):
+                label += f"It covers the period ending {source['report_date'][:10]}. "
+            brief = BRIEFS.get(key.removeprefix("sec:"))
+            if brief:
+                label += f"Phoenix’s brief for this filing says “{brief}”"
+            else:
+                label += "The filing metadata alone cannot confirm the full details"
         elif kind == "headline":
             label = f"The earlier headline from {source['publisher']} was “{source['headline']}”"
             if input_issue(label) or re.search(r"https?://|www\.", label, re.I):
                 return CLARIFY, []
-            label += ". The headline alone cannot verify further details"
+            if re.search(r"\b(layoffs?|cuts jobs|job cuts)\b", label, re.I):
+                label += ". Job cuts can reduce payroll costs but may also involve severance expenses. The headline doesn’t give the net effect"
+            elif re.search(r"\b(holdings|13F)\b", label, re.I):
+                label += ". Reported holdings describe a past snapshot. They may have changed since the reporting date"
+            else:
+                label += ". The headline alone cannot verify further details"
         else:
             label = source["definition"]
         claims.append({"text": label, "source_ids": [key]})
@@ -67,10 +80,24 @@ def _sentiment(last: Evidence, approved: frozenset[int], output: Evidence) -> tu
     key = "glossary:news sentiment score"
     sources[key] = _definition("news sentiment score")
     summary = (f"The earlier sample averaged {coverage['news_sentiment']:+.2f} across "
-               f"{coverage['scored_stories']} scored stories. That average alone cannot establish a cause.")
-    claims = [{"text": summary, "source_ids": ids}, {"text": sources[key]["definition"], "source_ids": [key]}]
+               f"{coverage['scored_stories']} scored stories.")
+    claims = [{"text": summary, "source_ids": ids}]
+    ranked = sorted(coverage.get("story_scores", []), key=lambda pair: pair[0])
+    for direction, entries in (("lowest", ranked), ("highest", ranked[::-1])):
+        for score, members in entries:
+            if not members or not set(members) <= set(ids):
+                continue
+            title = sources[members[0]]["headline"]
+            if input_issue(title) or re.search(r"https?://|www\.", title, re.I):
+                continue
+            if ranked[0][0] != ranked[-1][0]:
+                claims.append({"text": f"The {direction} story score was {score:+.2f} for “{title}”",
+                               "source_ids": members})
+            break
+    output.coverage = coverage
+    claims.append({"text": sources[key]["definition"], "source_ids": [key]})
     return render_answer({"claims": claims, "limitations": [], "insufficient_evidence": False},
-                         sources, evidence=output)
+                         sources, evidence=output, compact=True)
 
 
 def follow_up(
@@ -105,8 +132,10 @@ def follow_up(
             selected[f"glossary:{form}"] = _definition(form)
         return _reply(selected, output)
 
-    if text in ("why is it negative", "why is it positive", "why is the sentiment negative",
-                "why is the sentiment positive"):
+    if re.fullmatch(r"why(?: is|'s) (?:it|that|(?:the )?(?:news )?sentiment) (?:so )?(?:negative|positive|neutral)", text) or (
+        last.coverage and text in ("why", "why is that", "what drove that", "what drove the score",
+                                  "what's driving that", "how is it calculated", "which stories drove that")
+    ):
         return _sentiment(last, approved, output)
 
     terms = [s["term"] for s in last.sources.values() if s["evidence_type"] == "glossary"]
@@ -116,7 +145,7 @@ def follow_up(
             return CLARIFY, []
         terms = ["dividend frequency"]
     elif text in ("how is it calculated", "how do you calculate it", "how is that calculated"):
-        if term != "market capitalization":
+        if term not in ("market capitalization", "p/e ratio"):
             return CLARIFY, []
     elif comparison := re.fullmatch(
         r"how (?:is it different from|does it differ from|does it compare to) (?:an? )?(stock|etf|10-k|10-q|8-k)",

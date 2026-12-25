@@ -1,11 +1,14 @@
 import json
 from collections import defaultdict
 from datetime import timezone
+from html import escape
 from statistics import fmean
+from textwrap import shorten
 
 import plotly.graph_objects as go
 import streamlit as st
 
+from phoenix.tools.sentiment import tone_label
 from phoenix.ui.chat import SECURITIES
 
 
@@ -36,28 +39,45 @@ def price_chart(symbol: str) -> None:
     </div></body></html>""", height=400, alt=f"{symbol} price chart by TradingView")
 
 
+TONE_COLORS = {"Positive": "#53dfac", "Neutral": "#c4cad5", "Negative": "#ff8194"}
+
+
 def timeline(stories: list[dict]) -> go.Figure:
     daily = defaultdict(list)
     for story in stories:
         if story["date"]:
-            daily[story["date"].astimezone(timezone.utc).date()].append(story["score"])
+            daily[story["date"].astimezone(timezone.utc).date()].append(story)
     days = sorted(daily)
-    scores = [[s for s in daily[day] if s is not None] for day in days]
-    chart = go.Figure()
-    chart.add_bar(x=days, y=[len(daily[d]) for d in days], name="Stories",
-                  marker_color="#5989b8", opacity=.65, width=60_000_000,
-                  hovertemplate="%{y} stories<extra></extra>")
-    if any(scores):
-        chart.add_scatter(x=days, y=[fmean(s) if s else None for s in scores],
-                          name="News tone", yaxis="y2", mode="markers",
-                          marker=dict(size=10, color="#ffad70"), customdata=list(map(len, scores)),
-                          hovertemplate="Tone %{y:.2f} · %{customdata} scored<extra></extra>")
+    means, colors, details = [], [], []
+    for day in days:
+        scored = [s for s in daily[day] if s["score"] is not None]
+        mean = fmean(s["score"] for s in scored) if scored else None
+        means.append(mean)
+        colors.append(TONE_COLORS[tone_label(mean)] if mean is not None else "rgba(0,0,0,0)")
+        titles = [escape(shorten(s["headline"], width=52, placeholder="…")) for s in scored[:3]]
+        details.append([len(scored), len(daily[day]), "<br>".join(titles)])
+    chart = go.Figure(go.Scatter(
+        x=days, y=means, mode="lines+markers", connectgaps=False,
+        fill="tozeroy" if None not in means else "none",
+        fillgradient=dict(type="vertical", colorscale=[
+            [0, "rgba(128,186,255,.16)"], [.5, "rgba(128,186,255,.02)"],
+            [1, "rgba(128,186,255,.21)"],
+        ], start=-1, stop=1),
+        line=dict(color="#80baff", width=2.5),
+        marker=dict(size=10, color=colors, line=dict(color="#000", width=2)),
+        customdata=details,
+        hovertemplate=("<b>%{x|%b %d, %Y} · %{y:+.2f}</b><br>"
+                       "Stories scored: %{customdata[0]} of %{customdata[1]}<br>"
+                       "%{customdata[2]}<extra></extra>"),
+    ))
     chart.update_layout(
-        height=250, margin=dict(l=0, r=0, t=0, b=0), hovermode="x unified",
-        legend=dict(orientation="h", y=1.16), xaxis=dict(type="date", tickformat="%b %d"),
-        yaxis=dict(rangemode="tozero", tickformat="d", dtick=1 if len(stories) < 10 else None),
-        yaxis2=dict(overlaying="y", side="right", range=[-1.1, 1.1], showgrid=False),
+        height=280, margin=dict(l=46, r=24, t=14, b=50), hovermode="x",
+        paper_bgcolor="#000", plot_bgcolor="#000", font_color="#bdc6d3",
+        hoverlabel=dict(bgcolor="#131821", font_color="#f2f5fa"),
+        xaxis=dict(type="date", showgrid=False, nticks=5, fixedrange=True, automargin=True,
+                   tickformat="%b %d\n%Y", showticklabels=True),
+        yaxis=dict(range=[-1.06, 1.06], tickvals=[-1, -.5, 0, .5, 1],
+                   ticktext=["−1", "−0.5", "0", "+0.5", "+1"], fixedrange=True,
+                   automargin=True, zeroline=True, zerolinecolor="#727b88", gridcolor="#20232a"),
     )
-    if len(days) <= 7:
-        chart.update_xaxes(tickvals=days)
     return chart

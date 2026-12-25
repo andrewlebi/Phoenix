@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from functools import partial
 from typing import TypedDict
@@ -8,7 +9,7 @@ from phoenix.tools.company import search_company_news
 from phoenix.tools.events import get_upcoming_events, search_sec_filings, search_world_events
 from phoenix.tools.glossary import search_financial_glossary
 from phoenix.tools.market import get_market_context
-from phoenix.tools.sentiment import get_news_coverage, get_news_sentiment, get_top_stories
+from phoenix.tools.sentiment import get_news_coverage, get_news_sentiment, get_top_stories, recent_report
 
 
 class SpecialistUpdate(TypedDict):
@@ -59,8 +60,17 @@ def market_agent(state: PhoenixState) -> SpecialistUpdate:
 
 
 def events_agent(state: PhoenixState) -> SpecialistUpdate:
+    symbol, exchange = state.get("symbol"), state.get("exchange")
+    if (symbol and re.search(r"\b(?:latest|recent|newest|last)\b", state["question"], re.I)
+            and re.search(r"\b(?:sec )?filings?\b", state["question"], re.I)
+            and not re.search(r"\b(?:news|headlines?|compare|sentiment)\b", state["question"], re.I)):
+        return _run("events", {"search_sec_filings": partial(search_sec_filings, symbol)})
+    if symbol and exchange and state.get("news_ids") and re.search(
+        r"\b(news|headlines?|happening|going on|updates?|developments?|sentiment|tone)\b",
+        state["question"], re.I,
+    ) and not re.search(r"\b(sec|filings?|10-?[kq]|8-?k)\b", state["question"], re.I):
+        return _run("events", {"recent_report": partial(recent_report, symbol, exchange, state["news_ids"])})
     calls = _news_calls(state)
-    symbol = state.get("symbol")
     if symbol:
         calls["search_sec_filings"] = partial(search_sec_filings, symbol)
         if not state.get("exchange"):
@@ -72,6 +82,10 @@ def sentiment_agent(state: PhoenixState) -> SpecialistUpdate:
     symbol, exchange = state.get("symbol"), state.get("exchange")
     if not symbol or not exchange:
         return _run("sentiment", {"get_news_sentiment": _missing_security})
+    if state.get("news_ids"):
+        return _run("sentiment", {
+            "get_news_sentiment": partial(recent_report, symbol, exchange, state["news_ids"])
+        })
     return _run("sentiment", {
         "get_news_sentiment": partial(get_news_sentiment, symbol, exchange),
         "get_news_coverage": partial(get_news_coverage, symbol, exchange),

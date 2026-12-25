@@ -32,5 +32,6 @@ class PhoenixState(TypedDict):
     selected_agents: list[AgentName]
     findings: Annotated[list[Finding], add]
     sources: NotRequired[list[dict]]
+    news_ids: NotRequired[frozenset[int]]
     route_status: NotRequired[RouteStatus]
     route_message: NotRequired[str | None]

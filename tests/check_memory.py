@@ -66,3 +66,15 @@ class MemoryTests(unittest.TestCase):
         response = follow_up("Explain the first article", [turn(Evidence({1: source}))],
                              frozenset({1}), Evidence())
         self.assertEqual(response, (CLARIFY, []))
+
+    def test_tone_followup_uses_original_extremes(self):
+        sources = {i: {"headline": title, "publisher": "Example", "evidence_type": "headline",
+                       "url": f"https://example.org/{i}"}
+                   for i, title in enumerate(["Sales rise", "Costs grow", "New product"], 1)}
+        sample = Evidence(sources, {"source_ids": [1, 2, 3], "news_sentiment": -.1,
+                                    "scored_stories": 3, "story_scores": [(.5, [1]), (-.8, [2]), (0, [3])]})
+        text, refs = follow_up("Why is it negative?", [turn(sample)], frozenset(sources), Evidence())
+        self.assertIn("Costs grow", text)
+        self.assertIn("-0.80", text)
+        self.assertIn("Sales rise", text)
+        self.assertEqual(len(refs), 4)
