@@ -22,6 +22,7 @@ from phoenix.safety.rate_limits import RESEARCH_LIMITS
 from phoenix.safety.guardrails import normalized, input_issue
 from phoenix.tools._common import reader
 from phoenix.tools.glossary import DEFINITIONS, glossary_key
+from phoenix.tools.sentiment import sample_report
 from phoenix.ui.citations import Evidence, render_answer, show_sources
 from phoenix.ui.memory import CONTEXT_TURNS, Turn, follow_up, remember
 
@@ -126,6 +127,24 @@ def _movement(state: PhoenixState, approved: frozenset[int], evidence: Evidence)
     text, refs = render_answer({"claims": claims, "limitations": [], "insufficient_evidence": False},
                                sources, evidence=evidence)
     return f"{intro} For context, here’s what was reported in the past 24 hours. {text}", refs
+
+
+def _filtered_sentiment(state: PhoenixState, approved: frozenset[int], evidence: Evidence) -> tuple[str, list[str]]:
+    symbol, exchange = state["symbol"], state["exchange"]
+    snapshot = st.session_state.get("news_snapshots", {}).get((symbol, exchange), {})
+    if "sample" in snapshot and snapshot["approved"] == approved:
+        rows = [r for r in snapshot["sample"] if r["article_id"] in approved]
+        state["sentiment_scope"] = snapshot["scope"]
+        state["news_ids"] = frozenset(r["article_id"] for r in rows)
+        try:
+            report = sample_report(symbol, exchange, rows)
+        except (ValueError, TypeError, KeyError):
+            return "I couldn’t verify the selected sentiment sample. Please refresh the dashboard.", []
+        if not report["data"]["scored_stories"]:
+            return (f"No scored stories for {symbol} ({snapshot['scope']}). "
+                    "Try a wider time range or another source."), []
+        state["sentiment_sample"] = report
+    return _answer(state, approved, evidence)
 
 
 def _answer(state: PhoenixState, approved: frozenset[int], evidence: Evidence) -> tuple[str, list[str]]:
@@ -298,6 +317,8 @@ def render_chat(symbol: str, exchange: str, disclosures: frozenset[int] = frozen
         _question(question)
         if resolved:
             answer, refs = resolved
+        elif "sentiment" in route["selected_agents"] and not MOVEMENT.search(normalized(question)):
+            answer, refs = _filtered_sentiment(state, approved, evidence)
         elif MOVEMENT.search(normalized(question)) and not re.search(
             r"\b(?:earnings|revenue|dividends?|rates?|profits?|sentiment|inflation)\b", normalized(question)
         ):

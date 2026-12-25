@@ -18,6 +18,14 @@ def tone_label(score: float) -> str:
     return "Positive" if score > .05 else "Negative" if score < -.05 else "Neutral"
 
 
+def score_text(score: float) -> str:
+    for places in (2, 3, 4):
+        rounded = round(score, places)
+        if tone_label(rounded) == tone_label(score):
+            return f"{rounded or 0:+.{places}f}"
+    return str(score)
+
+
 def _load_articles(symbol: str, exchange: str, approved: frozenset[int] | None = None) -> list[dict]:
     with reader() as conn:
         register_vector(conn)
@@ -85,8 +93,14 @@ def _report(
         rows = _load_articles(symbol, exchange)
     else:
         rows = _load_articles(symbol, exchange, approved)[:RECENT_LIMIT]
+    return sample_report(symbol, exchange, rows, recent=approved is not None,
+                         require_score=require_score, limit=limit)
+
+
+def sample_report(symbol: str, exchange: str, rows: list[dict], *, recent: bool = True,
+                  require_score: bool = False, limit: int | None = None) -> ToolResult:
     coverage, stories = _summarize(rows)
-    if approved is not None:
+    if recent:
         coverage["article_limit"] = RECENT_LIMIT
         coverage["story_scores"] = [
             (s["score"], s["source_ids"]) for s in stories if s["score"] is not None

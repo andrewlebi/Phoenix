@@ -11,7 +11,8 @@ from phoenix.ui.charts import timeline
 from phoenix.ingestion.business import TECH, business_records
 from phoenix.ingestion.disclosures import PUBLISHER
 from phoenix.ui.dashboard import next_meeting
-from phoenix.ui.news import group_news
+from phoenix.tools.sentiment import score_text
+from phoenix.ui.news import _select_day, group_news
 from phoenix.ui.updates import parse_releases
 
 
@@ -21,7 +22,7 @@ APP = Path(__file__).resolve().parents[1] / "app.py"
 def article(key, score, embedding):
     return dict(article_id=key, headline=f"Example {key}", publisher="Test",
                 url=f"https://example.org/{key}", score=score, embedding=embedding,
-                published_at=datetime(2026, 12, 1, tzinfo=timezone.utc))
+                published_at=datetime.now(timezone.utc) - timedelta(days=1))
 
 
 class DashboardTests(unittest.TestCase):
@@ -43,9 +44,61 @@ class DashboardTests(unittest.TestCase):
         for row in self.load.return_value[1:]:
             row["publisher"] = PUBLISHER
         page = AppTest.from_file(str(APP), default_timeout=20).run()
-        page.radio(key="sources_NVDA").set_value("Publishers").run()
+        page.segmented_control(key="sources_NVDA").set_value("Publishers").run()
         self.assertFalse(page.exception)
-        self.assertTrue(any("+0.80" in m.value for m in page.markdown))
+        self.assertTrue(any("+0.80" in h.proto.body for h in page.get("html")))
+        self.load.assert_called_once()
+
+    def test_chart_selection_resets_conflicting_filters(self):
+        session = {"chart": {"selection": {"points": [{"point_index": 1}]}},
+                   "tone_NVDA": "Positive", "category_NVDA": "Leadership"}
+        with patch("phoenix.ui.news.st.session_state", session):
+            _select_day("NVDA", "chart", (date(2026, 11, 26), date(2026, 12, 9)))
+            self.assertEqual(session["day_NVDA"], "2026-12-09")
+            self.assertEqual(session["tone_NVDA"], "All tones")
+            self.assertEqual(session["category_NVDA"], "All categories")
+            session["chart"]["selection"]["points"].clear()
+            _select_day("NVDA", "chart", ())
+            self.assertEqual(session["day_NVDA"], "All dates")
+
+    def test_score_does_not_round_into_neutral_band(self):
+        self.assertEqual(score_text(-.052), "-0.052")
+        self.assertEqual(score_text(.05), "+0.05")
+        self.assertEqual(score_text(-.001), "+0.00")
+
+    def test_chat_uses_displayed_source_and_period_without_refetching(self):
+        self.load.return_value[0].update(publisher=TECH, score=-.051,
+                                         published_at=datetime.now(timezone.utc) - timedelta(days=10))
+        with patch("phoenix.tools.sentiment._load_articles") as reload, patch("phoenix.ui.chat.sleep"):
+            page = AppTest.from_file(str(APP), default_timeout=20).run()
+            page.segmented_control(key="sources_NVDA").set_value("Publishers").run()
+            page.button(key="suggest_News sentiment").click().run()
+            self.assertFalse(page.exception)
+            reply = page.chat_message[-1].markdown[0].value
+            self.assertIn("-0.051", reply)
+            self.assertIn("example.org/1", reply)
+            self.assertNotIn("example.org/2", reply)
+            page.segmented_control(key="period_NVDA").set_value("1W").run()
+            page.button(key="suggest_News sentiment").click().run()
+            self.assertFalse(page.exception)
+            self.assertIn("No scored stories", page.chat_message[-1].markdown[0].value)
+            reload.assert_not_called()
+
+    def test_period_changes_score_and_handles_empty_week(self):
+        now = datetime.now(timezone.utc)
+        for row, age in zip(self.load.return_value, [29, 30, 65], strict=True):
+            row["published_at"] = now - timedelta(days=age)
+        page = AppTest.from_file(str(APP), default_timeout=20).run()
+        period = "period_NVDA"
+        self.assertEqual(page.segmented_control(key=period).value, "1M")
+        self.assertTrue(any("1 story · 1 headline" in h.proto.body for h in page.get("html")))
+        page.segmented_control(key=period).set_value("1W").run()
+        self.assertFalse(page.get("plotly_chart"))
+        self.assertTrue(any("No headlines in this period" in c.value for c in page.caption))
+        page.segmented_control(key=period).set_value("All").run()
+        self.assertFalse(page.exception)
+        self.assertTrue(any("3 headlines" in h.proto.body for h in page.get("html")))
+        self.assertEqual(len(page.get("plotly_chart")), 1)
         self.load.assert_called_once()
 
     def test_full_sample_sentiment_stays_local(self):
@@ -60,7 +113,7 @@ class DashboardTests(unittest.TestCase):
             text = page.chat_message[-1].markdown[0].value
             self.assertIn("example.org/30", text)
             self.assertNotIn("example.org/15", text)
-            self.assertIn("example.org/15", page.expander[-1].markdown[0].value)
+            self.assertIn("example.org/15", page.chat_message[-1].expander[-1].markdown[0].value)
             self.assertNotIn("example.org/31", text)
             model.assert_not_called()
 

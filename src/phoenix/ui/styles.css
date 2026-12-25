@@ -151,6 +151,23 @@
 .st-key-dashboard h3 { font-size: 1.14rem; letter-spacing: -.025em; padding: 0 0 .35rem; }
 .st-key-dashboard a { text-decoration: none !important; }
 .st-key-dashboard a:hover { color: var(--accent); }
+.tone-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem .75rem;
+    color: var(--tone);
+    font-variant-numeric: tabular-nums;
+}
+.tone-summary strong { font-size: 2rem; letter-spacing: -.04em; line-height: 1.2; }
+.tone-summary span { margin-left: auto; color: #bbc5d1; font-size: .88rem; }
+.st-key-sentiment [data-testid="stButtonGroup"] button { padding-inline: .35rem; }
+.st-key-sentiment [data-testid="stButtonGroup"] button p { font-size: .83rem; }
+.st-key-sentiment [data-testid="stButtonGroup"] button[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--accent) 11%, black);
+    color: var(--accent);
+    border-color: var(--accent);
+}
 .st-key-research, .st-key-price, .st-key-coverage, .st-key-calendar, .st-key-sentiment {
     background: #000;
     border-color: #29292d;
