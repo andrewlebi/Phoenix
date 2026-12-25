@@ -28,6 +28,8 @@ def reply(text, key):
 
 class ChatTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("phoenix.ui.dashboard.disclosure_ids", return_value=frozenset()))
+        self.enterContext(patch("phoenix.ui.news.render_updates"))
         self.enterContext(patch.dict(os.environ, {
             "PHOENIX_MODE": "public", "GROQ_API_KEY": "fake", "PHOENIX_APPROVED_ARTICLE_IDS": "34",
             "LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING_V2": "false",
@@ -37,6 +39,7 @@ class ChatTests(unittest.TestCase):
             "ETF means exchange-traded fund.", "glossary:etf"
         )))
         self.enterContext(patch("phoenix.ui.chat.sleep"))
+        self.enterContext(patch("phoenix.ui.news._load_articles", return_value=[]))
         for tool in ("search_sec_filings", "get_news_sentiment", "get_news_coverage",
                      "get_top_stories", "get_market_context"):
             self.enterContext(patch.object(specialists, tool, return_value=result("no_results")))
@@ -56,6 +59,77 @@ class ChatTests(unittest.TestCase):
             self.ask(text)
         self.assertFalse(self.app.chat_message)
         self.post.assert_not_called()
+
+    def test_offline_education_examples(self):
+        os.environ.pop("GROQ_API_KEY")
+        for prompt, expected in (
+            ("what does a p/e ratio mean?", "earnings per share"),
+            ("How does an ETF differ from a stock?", "one company"),
+            ("ETF vs stock", "share of a fund"),
+        ):
+            self.ask(prompt)
+            answer = self.app.chat_message[-1].markdown[0].value
+            self.assertIn(expected, answer)
+            self.assertIn("investor.gov", answer)
+        self.post.assert_not_called()
+
+    def test_beginner_questions_have_sourced_fallbacks(self):
+        missing = {"claims": [], "limitations": [], "insufficient_evidence": True}
+        self.post.return_value = httpx.Response(200, json={"choices": [
+            {"finish_reason": "stop", "message": {"content": json.dumps(missing)}}
+        ]})
+        for question, link in (
+            ("how can i start investing into nvidia", "investor.gov"),
+            ("what apps can i use to invest in nvidia", "schwab.com"),
+            ("how does a brokerage account work", "investor.gov"),
+        ):
+            self.ask(question)
+            self.assertIn(link, self.app.chat_message[-1].markdown[0].value)
+            self.assertIn("Reference summary", self.app.chat_message[-1].caption[0].value)
+        self.news.assert_not_called()
+
+    def test_news_without_permission_links_to_issuer(self):
+        os.environ["PHOENIX_APPROVED_ARTICLE_IDS"] = ""
+        self.ask("What news was reported about NVDA?")
+        answer = self.app.chat_message[-1].markdown[0].value
+        self.assertIn("nvidianews.nvidia.com", answer)
+        self.assertNotIn("Sales rose", answer)
+        self.post.assert_not_called()
+
+    def test_informal_conversation(self):
+        self.budget.clock = lambda: 100
+        self.ask("Hey Phoenix!")
+        self.assertIn("NVDA", self.app.chat_message[-1].markdown[0].value)
+        self.post.assert_not_called()
+        self.ask("Can you break down ETFs for a beginner?")
+        self.assertIn("ETF means", self.app.chat_message[-1].markdown[0].value)
+        self.assertFalse(self.app.chat_message[-1].caption)
+        self.app.run()
+        self.assertFalse(self.app.chat_message[-1].caption)
+        self.ask("Could you put that another way?")
+        payload = json.loads(self.post.call_args.kwargs["json"]["messages"][1]["content"])
+        self.assertEqual(payload["previous_citations"], ["glossary:etf"])
+        self.budget.clock = lambda: 161
+        self.app.selectbox[0].select("MSFT").run()
+        self.ask("Could you put that another way?")
+        payload = json.loads(self.post.call_args.kwargs["json"]["messages"][1]["content"])
+        self.assertEqual(payload["previous_citations"], [])
+
+    def test_conversation_rate_limit(self):
+        with patch.dict(os.environ, {"PHOENIX_SESSION_RPM": "0"}):
+            self.ask("Can you break down ETFs for a beginner?")
+        self.assertIn("request limit", self.app.chat_message[-1].markdown[0].value)
+        self.post.assert_not_called()
+
+    def test_informal_news_and_revoked_source(self):
+        self.post.return_value = reply("Sales rose.", 34)
+        self.ask("What's going on lately?")
+        self.news.assert_called_once()
+        os.environ.pop("PHOENIX_APPROVED_ARTICLE_IDS")
+        self.ask("Can you expand on that?")
+        payload = self.post.call_args.kwargs["json"]["messages"][1]["content"]
+        self.assertNotIn("Sales rose", payload)
+        self.assertIn("verify", self.app.chat_message[-1].markdown[0].value)
 
     def test_session_and_selection(self):
         self.assertEqual(len(self.app.selectbox[0].options), 6)
@@ -162,6 +236,25 @@ class ChatTests(unittest.TestCase):
         self.news.assert_called_once()
         self.post.assert_called_once()
 
+    def test_latest_filings_are_ordered_before_followup(self):
+        os.environ.pop("GROQ_API_KEY")
+        records = []
+        for accession, day in [("0001045810-26-000090", "2026-11-23"),
+                               ("0001045810-26-000100", "2026-12-09")]:
+            records.append({
+                "source_id": f"sec:{accession}", "evidence_type": "filing_metadata",
+                "form": "8-K", "filing_date": day,
+                "url": f"https://www.sec.gov/Archives/edgar/data/1045810/{accession.replace('-', '')}/doc.htm",
+            })
+        specialists.search_sec_filings.return_value = result("success", sources=records)
+        with patch("phoenix.ui.dashboard.disclosure_ids", return_value=frozenset({34})):
+            self.ask("What are the latest SEC filings for NVDA?")
+            answer = self.app.chat_message[-1].markdown[0].value
+            self.assertLess(answer.index("2026-12-09"), answer.index("2026-11-23"))
+            self.ask("Explain the second one")
+            self.assertIn("reinstates", self.app.chat_message[-1].markdown[0].value)
+            self.news.assert_not_called()
+
     def test_filing_follow_up_keeps_original_accession(self):
         def filing(index):
             accession = f"0000000001-25-{index:06d}"
@@ -200,7 +293,8 @@ class ChatTests(unittest.TestCase):
     def test_news_requires_approval(self):
         os.environ.pop("PHOENIX_APPROVED_ARTICLE_IDS")
         self.ask("Show NVDA news")
-        self.assertIn("permitted evidence", self.app.chat_message[1].markdown[0].value)
+        self.assertIn("approved headlines", self.app.chat_message[1].markdown[0].value)
+        self.assertNotIn("Sales rose", self.app.chat_message[1].markdown[0].value)
         self.post.assert_not_called()
 
     def test_offline_definition(self):
