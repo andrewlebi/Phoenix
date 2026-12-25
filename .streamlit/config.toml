@@ -1,7 +1,7 @@
 [theme]
 base = "dark"
 primaryColor = "#f97316"
-backgroundColor = "#0b0f14"
-secondaryBackgroundColor = "#161c25"
+backgroundColor = "#000000"
+secondaryBackgroundColor = "#111113"
 textColor = "#f1f5f9"
 linkColor = "#83baff"

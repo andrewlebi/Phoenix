@@ -22,5 +22,7 @@ if "PHOENIX_MODE" not in os.environ:
             if value and (key.startswith("PHOENIX_") or key in ("GEMINI_API_KEY", "GROQ_API_KEY", "SEC_CONTACT_EMAIL")):
                 os.environ.setdefault(key, value)
 
+os.environ.setdefault("PHOENIX_DATABASE", "supabase")
+
 st.html(ROOT / "src" / "phoenix" / "ui" / "styles.css")
 render_dashboard()

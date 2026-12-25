@@ -24,7 +24,10 @@ def app() -> AppTest:
 
 class EndToEndTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("phoenix.ui.dashboard.disclosure_ids", return_value=frozenset()))
+        self.enterContext(patch("phoenix.ui.news.render_updates"))
         self.enterContext(patch.dict(os.environ, {
+            "PHOENIX_DATABASE": "local",
             "PHOENIX_MODE": "public", "GROQ_API_KEY": "dummy", "PHOENIX_APPROVED_ARTICLE_IDS": "",
             "LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING_V2": "false",
         }))
@@ -39,6 +42,14 @@ class EndToEndTests(unittest.TestCase):
         self.page.chat_input[0].set_value(text).run()
         self.assertFalse(self.page.exception)
         return self.page.chat_message[-1].markdown[0].value
+
+    def test_app_defaults_to_hosted_reader(self):
+        for mode in ("development", "public"):
+            with self.subTest(mode=mode), patch.dict(os.environ, {"PHOENIX_MODE": mode}):
+                os.environ.pop("PHOENIX_DATABASE", None)
+                with patch("phoenix.tools._common.connect", side_effect=RuntimeError("offline")) as db:
+                    self.submit("Show NVDA news")
+                db.assert_called_once_with("reader", local=False)
 
     def test_database_failure(self):
         with patch("phoenix.tools._common.connect", side_effect=RuntimeError("private detail")) as db:

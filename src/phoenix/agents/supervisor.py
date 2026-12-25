@@ -23,7 +23,7 @@ AMBIGUOUS = re.compile(
 )
 MOVEMENT = re.compile(
     r"\b(?:falling|dropping|declining|rising|surging|plunging|rallying|fell|dropped|rose"
-    r"|fall|rise|drop|rally|crash|selloff|sell-off|price movement)\b"
+    r"|fall|rise|drop|rally|crash|selloff|sell-off|price movement|tank(?:ed|ing)?|spik(?:e|ed|ing)|plunge|plunged)\b"
     r"|\b(?:why|how much)\b.*\b(?:up|down)\b"
 )
 EVENTS = re.compile(
@@ -41,7 +41,7 @@ class RouteUpdate(TypedDict):
     route_message: str | None
 
 
-def _route(question: str) -> RouteUpdate:
+def _route(question: str, symbol: str | None = None) -> RouteUpdate:
     text = normalized(question)
     if not text:
         return RouteUpdate(selected_agents=[], route_status="ignored", route_message=None)
@@ -57,7 +57,7 @@ def _route(question: str) -> RouteUpdate:
     agents: set[AgentName] = set()
     if glossary_key(text) in DEFINITIONS:
         agents.add("explainer")
-    elif not AMBIGUOUS.fullmatch(text):
+    elif symbol or not AMBIGUOUS.fullmatch(text):
         if MOVEMENT.search(text):
             agents.update(("market", "events", "sentiment"))
         if MACRO.search(text):
@@ -70,11 +70,16 @@ def _route(question: str) -> RouteUpdate:
             agents.add("sentiment")
         if EVENTS.search(text.replace("news coverage", "coverage")):
             agents.add("events")
+        if symbol and not agents and re.search(
+            r"\b(?:happening|going on|what is up|catch me up|latest|updates?|doing lately|"
+            r"how is it doing|what did i miss|headlines?|developments?|what changed)\b", text
+        ):
+            agents.add("events")
 
     if not agents:
         return RouteUpdate(
             selected_agents=[], route_status="clarify",
-            route_message="Please specify the financial topic, company or event you mean.",
+            route_message="I can help with stock research or explain a financial concept.",
         )
     return RouteUpdate(
         selected_agents=[agent for agent in ORDER if agent in agents],
@@ -87,4 +92,4 @@ def select_agents(question: str) -> list[AgentName]:
 
 
 def supervisor_node(state: PhoenixState) -> RouteUpdate:
-    return _route(state["question"])
+    return _route(state["question"], state.get("symbol"))

@@ -3,7 +3,9 @@ from dataclasses import dataclass, field
 from urllib.parse import quote, urlsplit
 
 from phoenix.safety.guardrails import input_issue
+from phoenix.ingestion.business import LSE_CREDIT, LSE_URL
 from phoenix.safety.validation import Answer, Claim, LIMITATIONS
+from phoenix.tools.glossary import EDUCATION_LINKS
 
 
 SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
@@ -33,10 +35,12 @@ def _url(source: dict) -> str:
 class Evidence:
     sources: dict[int | str, dict] = field(default_factory=dict)
     coverage: dict | None = None
+    method: str = ""
 
 
 def render_answer(
     answer: Answer, sources: dict[int | str, dict], *, evidence: Evidence | None = None,
+    compact: bool = False,
 ) -> tuple[str, list[str]]:
     if answer["insufficient_evidence"]:
         return "I don’t have enough evidence to answer that reliably.", []
@@ -49,7 +53,11 @@ def render_answer(
             source = sources[key]
             number = numbers.setdefault(key, len(numbers) + 1)
             marker = str(number).translate(SUPERSCRIPT)
-            if source["evidence_type"] == "glossary":
+            if source["evidence_type"] == "glossary" and source["term"] in EDUCATION_LINKS:
+                label, url = EDUCATION_LINKS[source["term"]]
+                marker = f"[{marker}]({url})"
+                reference = f"[{label}]({url})"
+            elif source["evidence_type"] == "glossary":
                 label = f"Phoenix glossary — {source['term']}. {source['definition']}"
                 reference = _escape(label)
             else:
@@ -60,13 +68,18 @@ def render_answer(
                 else:
                     label = f"{source['publisher']} — {source['headline']}"
                 reference = f"[{_escape(label)}]({url})"
+                if url == LSE_URL:
+                    reference += f" · {LSE_CREDIT}"
             markers.append(marker)
             if number > len(references):
                 references.append(f"{number}. {reference}")
         text = _escape(claim["text"])
         if not text.endswith((".", "!", "?")):
             text += "."
-        sentences.append(text + " , ".join(markers))
+        if compact and len(markers) > 4 and all(numbers[k] == i for i, k in enumerate(claim["source_ids"], 1)):
+            sentences.append(text + markers[0] + "–" + markers[-1])
+        else:
+            sentences.append(text + " , ".join(markers))
     sentences.extend(LIMITATIONS[code] for code in answer["limitations"])
     if evidence is not None:
         evidence.sources = {key: sources[key].copy() for key in numbers}
@@ -86,15 +99,17 @@ def render_facts(
             except ValueError:
                 continue
         if kind == "headline":
-            label = f"{source['publisher']} reported “{source['headline']}”"
+            day = (source.get("published_at") or "")[:10]
+            label = f"{day} · {source['headline']}" if day else source["headline"]
             if input_issue(label) or re.search(r"https?://|www\.", label, re.I):
                 continue
         elif kind == "filing_metadata":
-            label = f"SEC EDGAR lists a {source['form']} filed on {source['filing_date']}"
+            label = f"{source['filing_date']} · Form {source['form']}"
         else:
             label = source["definition"]
         usable[key] = source
-        facts.append(Claim(text=label, source_ids=[key]))
+        if len(facts) < 5:
+            facts.append(Claim(text=label, source_ids=[key]))
     if not facts:
         return "AI analysis is unavailable and I don’t have verified references to show.", []
     if coverage and all(key in usable for key in coverage["source_ids"]):
@@ -108,7 +123,7 @@ def render_facts(
                       f" across {scored} scored {'story' if scored == 1 else 'stories'}")
         facts.insert(0, Claim(text=label, source_ids=coverage["source_ids"]))
     answer = Answer(claims=facts, limitations=[], insufficient_evidence=False)
-    text, refs = render_answer(answer, usable, evidence=evidence)
+    text, refs = render_answer(answer, usable, evidence=evidence, compact=True)
     return f"AI analysis is temporarily unavailable. {text}", refs
 
 
