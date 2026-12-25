@@ -17,6 +17,8 @@ from phoenix.ingestion.sec import COMPANY_CIKS
 from phoenix.ingestion.senate import NVDA_RELEASES, SENATE
 from phoenix.llm import MODES
 from phoenix.prompts import conversational_answer, generate_answer
+from phoenix.safety.monitoring import span, trace_request
+from phoenix.safety.rate_limits import RESEARCH_LIMITS
 from phoenix.safety.guardrails import normalized, input_issue
 from phoenix.tools._common import reader
 from phoenix.tools.glossary import DEFINITIONS, glossary_key
@@ -268,15 +270,22 @@ def render_chat(symbol: str, exchange: str, disclosures: frozenset[int] = frozen
     welcome.empty()
     state = PhoenixState(question=question, symbol=symbol, exchange=exchange,
                          selected_agents=[], findings=[])
-    route = supervisor_node(state)
-    with pending:
+    with pending, trace_request() as request:
+        with span("supervisor") as routing:
+            route = supervisor_node(state)
+            routing["status"] = route["route_status"]
         if route["route_status"] in ("unsupported", "ignored"):
+            request["status"] = route["route_status"]
             if route["route_message"]:
                 st.info(route["route_message"])
             return
         other = _other_security(question, symbol)
         if other:
             st.info(f"This chat covers {symbol}. Select {other} above to research it separately.")
+            return
+        if not RESEARCH_LIMITS.admit(st.session_state.session_id):
+            request["status"] = "rate_limited"
+            st.info("Chat limit reached. Please try again later.")
             return
         approved = approved_articles() | disclosures
         if disclosures:
@@ -305,5 +314,5 @@ def render_chat(symbol: str, exchange: str, disclosures: frozenset[int] = frozen
             answer, refs = _answer(state, approved, evidence)
         method = evidence.method or ("Reference summary" if refs else "")
         remember(history, Turn(question, answer, refs, evidence if refs else Evidence(), method))
-        with st.container(key="new_reply"):
-            _reply(answer, refs, method, animate=True)
+    with pending.container(key="new_reply"):
+        _reply(answer, refs, method, animate=True)
