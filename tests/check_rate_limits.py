@@ -65,6 +65,16 @@ class BudgetTests(unittest.TestCase):
         self.assertTrue(self.limits.admit("a"))
         self.assertNotIn("b", self.limits.sessions)
 
+    def test_shared_chat_limit_across_sessions(self):
+        os.environ["PHOENIX_CHAT_GLOBAL_RPM"] = "1"
+        chat = RateLimits(lambda: self.now, research=True)
+        self.assertTrue(chat.admit("a"))
+        self.assertFalse(chat.admit("b"))
+        self.assertNotIn("b", chat.sessions)
+        self.assertTrue(self.limits.admit("b"))
+        self.now = 60
+        self.assertTrue(chat.admit("b"))
+
     def test_atomic_reservation(self):
         os.environ["PHOENIX_GROQ_RPM"] = "1"
         barrier = Barrier(8)

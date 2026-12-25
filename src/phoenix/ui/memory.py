@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from phoenix.ingestion.disclosures import BRIEFS
 from phoenix.safety.guardrails import input_issue, normalized
 from phoenix.tools.glossary import DEFINITIONS
+from phoenix.tools.sentiment import score_text
 from phoenix.ui.citations import Evidence, render_answer
 
 
@@ -79,7 +80,7 @@ def _sentiment(last: Evidence, approved: frozenset[int], output: Evidence) -> tu
     sources = {key: last.sources[key] for key in ids}
     key = "glossary:news sentiment score"
     sources[key] = _definition("news sentiment score")
-    summary = (f"The earlier sample averaged {coverage['news_sentiment']:+.2f} across "
+    summary = (f"The earlier sample averaged {score_text(coverage['news_sentiment'])} across "
                f"{coverage['scored_stories']} scored stories.")
     claims = [{"text": summary, "source_ids": ids}]
     ranked = sorted(coverage.get("story_scores", []), key=lambda pair: pair[0])
@@ -91,7 +92,7 @@ def _sentiment(last: Evidence, approved: frozenset[int], output: Evidence) -> tu
             if input_issue(title) or re.search(r"https?://|www\.", title, re.I):
                 continue
             if ranked[0][0] != ranked[-1][0]:
-                claims.append({"text": f"The {direction} story score was {score:+.2f} for “{title}”",
+                claims.append({"text": f"The {direction} story score was {score_text(score)} for “{title}”",
                                "source_ids": members})
             break
     output.coverage = coverage

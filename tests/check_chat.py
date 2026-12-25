@@ -60,6 +60,36 @@ class ChatTests(unittest.TestCase):
         self.assertFalse(self.app.chat_message)
         self.post.assert_not_called()
 
+    def test_private_inputs_do_not_enter_history_or_research(self):
+        for value in ("(202) 555-0147", "lsv2_" + "x" * 30, "alex@example.org",
+                      "ghp_" + "a" * 22, "12\u200b3 45 6789", "https://demo:secret@example.org"):
+            self.ask("Explain NVDA news for " + value)
+            self.assertFalse(self.app.chat_message)
+            self.assertFalse(any(self.app.session_state.conversations.values()))
+        self.news.assert_not_called()
+        self.post.assert_not_called()
+
+    def test_chat_budget_precedes_research(self):
+        with patch.dict(os.environ, PHOENIX_CHAT_RPM="1"):
+            self.ask("hello")
+            self.ask("What is the latest NVDA news?")
+            self.assertIn("Chat limit", self.app.info[-1].value)
+            self.news.assert_not_called()
+            self.post.assert_not_called()
+
+    def test_metadata_only_trace_includes_parallel_graph_work(self):
+        with patch("phoenix.safety.monitoring._sample", return_value=True), \
+             patch("phoenix.safety.monitoring._submit") as send:
+            self.ask("What is an ETF?")
+            runs = send.call_args.args[0]
+            names = {r["name"] for r in runs}
+            self.assertTrue({"request", "supervisor", "explainer", "search_financial_glossary",
+                             "generation", "groq", "validation"} <= names, names)
+            self.assertNotIn("ETF", str(runs))
+            self.assertNotIn(self.app.session_state.session_id, str(runs))
+            self.assertNotIn("fake", str(runs))
+            self.assertTrue(all(r["inputs"] == {} and r["trace_id"] == runs[0]["id"] for r in runs))
+
     def test_offline_education_examples(self):
         os.environ.pop("GROQ_API_KEY")
         for prompt, expected in (

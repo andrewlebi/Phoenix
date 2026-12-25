@@ -17,9 +17,12 @@ from phoenix.ingestion.sec import COMPANY_CIKS
 from phoenix.ingestion.senate import NVDA_RELEASES, SENATE
 from phoenix.llm import MODES
 from phoenix.prompts import conversational_answer, generate_answer
+from phoenix.safety.monitoring import span, trace_request
+from phoenix.safety.rate_limits import RESEARCH_LIMITS
 from phoenix.safety.guardrails import normalized, input_issue
 from phoenix.tools._common import reader
 from phoenix.tools.glossary import DEFINITIONS, glossary_key
+from phoenix.tools.sentiment import sample_report
 from phoenix.ui.citations import Evidence, render_answer, show_sources
 from phoenix.ui.memory import CONTEXT_TURNS, Turn, follow_up, remember
 
@@ -124,6 +127,24 @@ def _movement(state: PhoenixState, approved: frozenset[int], evidence: Evidence)
     text, refs = render_answer({"claims": claims, "limitations": [], "insufficient_evidence": False},
                                sources, evidence=evidence)
     return f"{intro} For context, here’s what was reported in the past 24 hours. {text}", refs
+
+
+def _filtered_sentiment(state: PhoenixState, approved: frozenset[int], evidence: Evidence) -> tuple[str, list[str]]:
+    symbol, exchange = state["symbol"], state["exchange"]
+    snapshot = st.session_state.get("news_snapshots", {}).get((symbol, exchange), {})
+    if "sample" in snapshot and snapshot["approved"] == approved:
+        rows = [r for r in snapshot["sample"] if r["article_id"] in approved]
+        state["sentiment_scope"] = snapshot["scope"]
+        state["news_ids"] = frozenset(r["article_id"] for r in rows)
+        try:
+            report = sample_report(symbol, exchange, rows)
+        except (ValueError, TypeError, KeyError):
+            return "I couldn’t verify the selected sentiment sample. Please refresh the dashboard.", []
+        if not report["data"]["scored_stories"]:
+            return (f"No scored stories for {symbol} ({snapshot['scope']}). "
+                    "Try a wider time range or another source."), []
+        state["sentiment_sample"] = report
+    return _answer(state, approved, evidence)
 
 
 def _answer(state: PhoenixState, approved: frozenset[int], evidence: Evidence) -> tuple[str, list[str]]:
@@ -268,15 +289,22 @@ def render_chat(symbol: str, exchange: str, disclosures: frozenset[int] = frozen
     welcome.empty()
     state = PhoenixState(question=question, symbol=symbol, exchange=exchange,
                          selected_agents=[], findings=[])
-    route = supervisor_node(state)
-    with pending:
+    with pending, trace_request() as request:
+        with span("supervisor") as routing:
+            route = supervisor_node(state)
+            routing["status"] = route["route_status"]
         if route["route_status"] in ("unsupported", "ignored"):
+            request["status"] = route["route_status"]
             if route["route_message"]:
                 st.info(route["route_message"])
             return
         other = _other_security(question, symbol)
         if other:
             st.info(f"This chat covers {symbol}. Select {other} above to research it separately.")
+            return
+        if not RESEARCH_LIMITS.admit(st.session_state.session_id):
+            request["status"] = "rate_limited"
+            st.info("Chat limit reached. Please try again later.")
             return
         approved = approved_articles() | disclosures
         if disclosures:
@@ -289,6 +317,8 @@ def render_chat(symbol: str, exchange: str, disclosures: frozenset[int] = frozen
         _question(question)
         if resolved:
             answer, refs = resolved
+        elif "sentiment" in route["selected_agents"] and not MOVEMENT.search(normalized(question)):
+            answer, refs = _filtered_sentiment(state, approved, evidence)
         elif MOVEMENT.search(normalized(question)) and not re.search(
             r"\b(?:earnings|revenue|dividends?|rates?|profits?|sentiment|inflation)\b", normalized(question)
         ):
@@ -305,5 +335,5 @@ def render_chat(symbol: str, exchange: str, disclosures: frozenset[int] = frozen
             answer, refs = _answer(state, approved, evidence)
         method = evidence.method or ("Reference summary" if refs else "")
         remember(history, Turn(question, answer, refs, evidence if refs else Evidence(), method))
-        with st.container(key="new_reply"):
-            _reply(answer, refs, method, animate=True)
+    with pending.container(key="new_reply"):
+        _reply(answer, refs, method, animate=True)
