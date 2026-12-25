@@ -1,6 +1,7 @@
 import os
 import re
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 from time import sleep
 from uuid import uuid4
 
@@ -8,12 +9,19 @@ import streamlit as st
 
 from phoenix.agents.graph import workflow
 from phoenix.agents.state import PhoenixState
-from phoenix.agents.supervisor import supervisor_node
+from phoenix.agents.supervisor import MOVEMENT, supervisor_node
+from phoenix.ingestion.disclosures import PUBLISHER, archive_prefix
+from phoenix.ingestion.business import INDEX, TECH, LSE, business_records
+from phoenix.ingestion.feeds import WIRE, WIRE_BRIEF, WIRE_NAMES, WIRE_URL
+from phoenix.ingestion.sec import COMPANY_CIKS
+from phoenix.ingestion.senate import NVDA_RELEASES, SENATE
 from phoenix.llm import MODES
-from phoenix.prompts import generate_answer
+from phoenix.prompts import conversational_answer, generate_answer
+from phoenix.safety.guardrails import normalized, input_issue
+from phoenix.tools._common import reader
 from phoenix.tools.glossary import DEFINITIONS, glossary_key
 from phoenix.ui.citations import Evidence, render_answer, show_sources
-from phoenix.ui.memory import Turn, follow_up, remember
+from phoenix.ui.memory import CONTEXT_TURNS, Turn, follow_up, remember
 
 
 SECURITIES = {
@@ -28,28 +36,23 @@ AGENTS = {
     "market": "Market context", "events": "News and filings", "sentiment": "News sentiment",
     "outlook": "Upcoming events", "explainer": "Financial glossary",
 }
+ISSUERS = {
+    "NVDA": ("NVIDIA Newsroom", "https://nvidianews.nvidia.com/"),
+    "AAPL": ("Apple investor updates", "https://investor.apple.com/investor-relations/default.aspx"),
+    "MSFT": ("Microsoft Investor Relations", "https://www.microsoft.com/en-us/investor"),
+    "JPM": ("JPMorganChase Investor Relations", "https://www.jpmorganchase.com/ir"),
+    "SPY": ("State Street SPY fund page",
+            "https://www.ssga.com/us/en/intermediary/etfs/state-street-spdr-sp-500-etf-trust-spy"),
+    "QQQ": ("Invesco QQQ fund page", "https://www.invesco.com/qqq-etf/en/home.html"),
+}
 
 
-def _header() -> tuple[str, str]:
-    left, right = st.columns([3, 2], vertical_alignment="center")
-    left.html('<div class="brand">Phoenix</div>')
-    symbol = right.selectbox(
-        "Search company or ticker", list(SECURITIES), key="selected_symbol",
-        format_func=lambda key: f"{key}  ·  {SECURITIES[key][0]}",
-        icon=":material/search:", label_visibility="collapsed",
-    )
-    return symbol, SECURITIES[symbol][1]
-
-
-def _hero(symbol: str, exchange: str) -> None:
-    name = SECURITIES[symbol][0]
-    st.html(f"""
-        <section class="intro">
-          <div class="identity"><strong>{symbol}</strong> {name} · {exchange}</div>
-          <h1>Ask Phoenix<span>.</span></h1>
-          <p>Explore financial news, understand filings and learn market terms.</p>
-        </section>
-    """)
+def issuer_links(symbol: str) -> str:
+    label, url = ISSUERS[symbol]
+    links = f"[{label}]({url})"
+    if symbol in COMPANY_CIKS:
+        links += f" · [SEC filings](https://www.sec.gov/edgar/browse/?CIK={COMPANY_CIKS[symbol]})"
+    return links
 
 
 def _suggestions(symbol: str) -> str:
@@ -65,7 +68,7 @@ def _suggestions(symbol: str) -> str:
     selected = ""
     with st.container(key="suggestions", horizontal=True):
         for icon, label, question in options:
-            if st.button(label, icon=f":material/{icon}:", key=f"suggest_{label}"):
+            if st.button(label, icon=f":material/{icon}:", key=f"suggest_{label}", width="stretch"):
                 selected = question
     return selected
 
@@ -98,6 +101,31 @@ def _research(state: PhoenixState, status) -> PhoenixState:
     return state
 
 
+def _movement(state: PhoenixState, approved: frozenset[int], evidence: Evidence) -> tuple[str, list[str]]:
+    symbol = state["symbol"]
+    intro = (f"I can’t verify {symbol}’s price movement or its cause. "
+             "Check the TradingView chart’s time range and data delay first.")
+    snapshot = st.session_state.get("news_snapshots", {}).get((symbol, state["exchange"]), {})
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=24)
+    sources = {}
+    claims = []
+    for row in snapshot.get("rows", []):
+        key, stamp = row["article_id"], row["published_at"]
+        if key not in approved or not stamp or not cutoff <= stamp <= now or input_issue(row["headline"]):
+            continue
+        sources[key] = {k: row[k] for k in ("url", "publisher", "headline")}
+        sources[key].update(evidence_type="headline", published_at=stamp.isoformat(), source_id=key)
+        claims.append({"text": row["headline"], "source_ids": [key]})
+        if len(claims) == 3:
+            break
+    if not claims:
+        return intro + " I have no verified headlines from the past 24 hours to put it in context.", []
+    text, refs = render_answer({"claims": claims, "limitations": [], "insufficient_evidence": False},
+                               sources, evidence=evidence)
+    return f"{intro} For context, here’s what was reported in the past 24 hours. {text}", refs
+
+
 def _answer(state: PhoenixState, approved: frozenset[int], evidence: Evidence) -> tuple[str, list[str]]:
     with st.status("Checking sources…", expanded=True) as status:
         try:
@@ -105,7 +133,21 @@ def _answer(state: PhoenixState, approved: frozenset[int], evidence: Evidence) -
             status.update(label="Checking evidence and preparing an answer…")
             providers = MODES.get(os.getenv("PHOENIX_MODE", ""), ())
             term = glossary_key(state["question"])
-            if term in DEFINITIONS and (not providers or not os.getenv(f"{providers[0].upper()}_API_KEY")):
+            question = normalized(state["question"])
+            news_only = (
+                output["selected_agents"] == ["events"]
+                and re.search(r"\b(news|headlines?|happening|going on|updates?)\b", question)
+                and not re.search(r"\b(sec|filings?|10-?[kq]|8-?k)\b", question)
+            )
+            if news_only and not any(s["source_id"] in approved for s in output.get("sources", [])):
+                failed = any(f["status"] == "error" and f["data"].get("tool") == "search_company_news"
+                             for f in output["findings"])
+                symbol = state["symbol"]
+                reason = ("Some news sources were unavailable." if failed else
+                          f"I don’t have approved headlines for {symbol} matching this request.")
+                answer = (f"{reason} You can check these official sources directly. {issuer_links(symbol)}", [])
+            elif term in DEFINITIONS and (term in {"p/e ratio", "etf vs stock"} or not providers
+                                          or not os.getenv(f"{providers[0].upper()}_API_KEY")):
                 key = f"glossary:{term}"
                 answer = render_answer(
                     {"claims": [{"text": DEFINITIONS[term], "source_ids": [key]}],
@@ -137,32 +179,85 @@ def _question(question: str) -> None:
         st.text(question)
 
 
-def _reply(answer: str, refs: list[str], animate: bool = False) -> None:
-    with st.chat_message("assistant", avatar=":material/local_fire_department:"):
+def _reply(answer: str, refs: list[str], method: str = "", animate: bool = False) -> None:
+    with st.chat_message("assistant", avatar="🐦"):
         if animate:
             st.write_stream(_chunks(answer))
         else:
             st.markdown(answer)
+        if method and method != "AI-generated answer":
+            st.caption(method)
         show_sources(refs)
 
 
-def render_chat() -> None:
+def _conversation(state: PhoenixState, history: list[Turn], approved: frozenset[int],
+                  evidence: Evidence) -> tuple[str, list[str]]:
+    text = normalized(state["question"]).strip("!.? ")
+    if text in {"hi", "hey", "hello", "hi phoenix", "hey phoenix", "hello phoenix", "yo", "hey there", "good morning"}:
+        return f"Hi! What would you like to know about {state['symbol']} or investing in general?", []
+    if text in {"thanks", "thank you", "thx", "thanks phoenix", "ty", "thanks a lot", "thank you phoenix"}:
+        return "You’re welcome!", []
+    previous = next((turn.evidence for turn in reversed(history[-CONTEXT_TURNS:])
+                     if turn.evidence and turn.evidence.sources), Evidence())
+    providers = MODES.get(os.getenv("PHOENIX_MODE", ""), ())
+    with st.spinner("Thinking…"):
+        return conversational_answer(state, previous, approved, providers,
+                                     st.session_state.session_id, evidence)
+
+
+@st.cache_data(ttl=300, show_spinner=False, max_entries=12)
+def disclosure_ids(symbol: str, exchange: str, target: str) -> frozenset[int]:
+    with reader() as conn:
+        rows = conn.execute("""
+            SELECT a.id, a.url, a.publisher FROM public.articles a
+            JOIN public.article_tickers x ON x.article_id = a.id
+            JOIN public.tickers t ON t.id = x.ticker_id
+            WHERE t.symbol = %s AND t.exchange = %s AND t.is_active AND a.publisher = ANY(%s)
+            ORDER BY a.published_at DESC NULLS LAST, a.id DESC LIMIT 100
+        """, (symbol, exchange, [PUBLISHER, WIRE, WIRE_BRIEF, SENATE, TECH, LSE, INDEX])).fetchall()
+    reviewed = {(r["publisher"], r["url"]) for ticker, r in business_records() if ticker == symbol}
+    prefix = re.escape(archive_prefix(symbol))
+    sec_url = prefix + r"\d{18}/(?:xslFormNPORT-P_\w+/)?[\w-]+\.(?:html?|xml)"
+    return frozenset(key for key, url, publisher in rows if (
+        (publisher == PUBLISHER and re.fullmatch(sec_url, url))
+        or (publisher in (WIRE, WIRE_BRIEF) and symbol in WIRE_NAMES and re.fullmatch(WIRE_URL, url))
+        or (publisher == SENATE and symbol == "NVDA" and url in NVDA_RELEASES)
+        or (publisher, url) in reviewed
+    ))
+
+
+def approved_articles() -> frozenset[int]:
+    return frozenset(
+        int(key) for key in os.getenv("PHOENIX_APPROVED_ARTICLE_IDS", "").split(",")
+        if re.fullmatch(r"[1-9]\d{0,18}", key.strip()) and int(key) < 2**63
+    )
+
+
+def render_chat(symbol: str, exchange: str, disclosures: frozenset[int] = frozenset()) -> None:
     if "session_id" not in st.session_state:
         st.session_state.session_id = uuid4().hex
         st.session_state.conversations = {}
-    symbol, exchange = _header()
     history = st.session_state.conversations.setdefault((symbol, exchange), [])
     if history and isinstance(history[0], tuple):
         history[:] = [Turn(*record, evidence=None) for record in history]
-    _hero(symbol, exchange)
     with st.container(horizontal=True, vertical_alignment="center", key="controls"):
-        st.caption("RESEARCH CHAT")
+        st.subheader("Ask Phoenix")
         if st.button("Clear chat", icon=":material/delete_sweep:"):
             history.clear()
-    for turn in history:
-        _question(turn.question)
-        _reply(turn.answer, turn.refs)
-    pending = st.container()
+    with st.container(height=314, border=False, autoscroll=True, key=f"history_{symbol}"):
+        welcome = st.empty()
+        if not history:
+            welcome.html(f"""
+                <div class="welcome">
+                    <b>Explore {symbol}</b>
+                    <p>Ask about a recent filing, compare financial terms or learn how investing works.</p>
+                    <p>Try “How does an ETF differ from a stock?”</p>
+                </div>
+            """)
+        for turn in history:
+            _question(turn.question)
+            _reply(turn.answer, turn.refs, getattr(turn, "method", ""))
+        pending = st.container()
     suggestion = _suggestions(symbol)
     with st.container(key="composer"):
         question = (st.chat_input(f"Ask about {symbol} or a financial concept…",
@@ -170,6 +265,7 @@ def render_chat() -> None:
     st.caption("AI can make mistakes, so check the sources and keep personal financial details private.")
     if not question:
         return
+    welcome.empty()
     state = PhoenixState(question=question, symbol=symbol, exchange=exchange,
                          selected_agents=[], findings=[])
     route = supervisor_node(state)
@@ -182,20 +278,32 @@ def render_chat() -> None:
         if other:
             st.info(f"This chat covers {symbol}. Select {other} above to research it separately.")
             return
-        approved = frozenset(
-            int(key) for key in os.getenv("PHOENIX_APPROVED_ARTICLE_IDS", "").split(",")
-            if re.fullmatch(r"[1-9]\d{0,18}", key.strip())
-        )
+        approved = approved_articles() | disclosures
+        if disclosures:
+            state["news_ids"] = approved
         evidence = Evidence()
         resolved = follow_up(question, history, approved, evidence)
-        if resolved is None and route["route_status"] != "routed":
-            st.info(route["route_message"])
-            return
         if resolved is not None and not resolved[1]:
             st.info(resolved[0])
             return
         _question(question)
-        answer, refs = resolved or _answer(state, approved, evidence)
-        remember(history, Turn(question, answer, refs, evidence if refs else Evidence()))
+        if resolved:
+            answer, refs = resolved
+        elif MOVEMENT.search(normalized(question)) and not re.search(
+            r"\b(?:earnings|revenue|dividends?|rates?|profits?|sentiment|inflation)\b", normalized(question)
+        ):
+            answer, refs = _movement(state, approved, evidence)
+        elif route["route_status"] == "clarify" or (
+            "explainer" not in route["selected_agents"]
+            and re.search(r"\b(?:explain|teach me|difference between|mean|works?|in simple terms)\b",
+                          normalized(question))
+            and any(re.search(rf"\b{re.escape(term)}s?\b", normalized(question)) for term in DEFINITIONS)
+            and not re.search(r"\b(?:latest|recent|today|yesterday|news|last|this week)\b", normalized(question))
+        ):
+            answer, refs = _conversation(state, history, approved, evidence)
+        else:
+            answer, refs = _answer(state, approved, evidence)
+        method = evidence.method or ("Reference summary" if refs else "")
+        remember(history, Turn(question, answer, refs, evidence if refs else Evidence(), method))
         with st.container(key="new_reply"):
-            _reply(answer, refs, animate=True)
+            _reply(answer, refs, method, animate=True)

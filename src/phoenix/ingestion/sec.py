@@ -80,6 +80,7 @@ def parse_filings(data: dict, limit: int = 5) -> list[dict]:
             "url": f"{archive}/{directory}/{document}",
         })
 
+    records.sort(key=lambda row: (row["filing_date"], row["accepted_at"] or ""), reverse=True)
     return records[:limit]
 
 

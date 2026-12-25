@@ -11,9 +11,14 @@ from phoenix.tools._common import ToolResult, check_limit, reader, result, safe_
 
 SENTIMENT_MODEL = "ProsusAI/finbert"
 ARTICLE_LIMIT = 100
+RECENT_LIMIT = 30
 
 
-def _load_articles(symbol: str, exchange: str) -> list[dict]:
+def tone_label(score: float) -> str:
+    return "Positive" if score > .05 else "Negative" if score < -.05 else "Neutral"
+
+
+def _load_articles(symbol: str, exchange: str, approved: frozenset[int] | None = None) -> list[dict]:
     with reader() as conn:
         register_vector(conn)
         with conn.cursor(row_factory=dict_row) as cursor:
@@ -26,10 +31,12 @@ def _load_articles(symbol: str, exchange: str) -> list[dict]:
                 JOIN public.article_tickers link ON link.article_id = a.id
                 JOIN public.tickers t ON t.id = link.ticker_id
                 WHERE t.symbol = %s AND t.exchange = %s
+                  AND (%s OR a.id = ANY(%s::bigint[]))
                 ORDER BY a.published_at DESC NULLS LAST, a.id DESC
                 LIMIT %s
                 """,
-                (EMBEDDING_MODEL, SENTIMENT_MODEL, symbol, exchange, ARTICLE_LIMIT),
+                (EMBEDDING_MODEL, SENTIMENT_MODEL, symbol, exchange,
+                 approved is None, sorted(approved or ()), ARTICLE_LIMIT),
             )
             rows = cursor.fetchall()
     for row in rows:
@@ -70,11 +77,20 @@ def _summarize(rows: list[dict]) -> tuple[dict, list[dict]]:
 
 
 def _report(
-    symbol: str, exchange: str, *, require_score: bool = False, limit: int | None = None
+    symbol: str, exchange: str, *, require_score: bool = False, limit: int | None = None,
+    approved: frozenset[int] | None = None,
 ) -> ToolResult:
     symbol, exchange = text(symbol, 24).upper(), text(exchange, 64)
-    rows = _load_articles(symbol, exchange)
+    if approved is None:
+        rows = _load_articles(symbol, exchange)
+    else:
+        rows = _load_articles(symbol, exchange, approved)[:RECENT_LIMIT]
     coverage, stories = _summarize(rows)
+    if approved is not None:
+        coverage["article_limit"] = RECENT_LIMIT
+        coverage["story_scores"] = [
+            (s["score"], s["source_ids"]) for s in stories if s["score"] is not None
+        ]
     data = {"symbol": symbol, "exchange": exchange, **coverage}
     if not rows:
         return result("no_results", data)
@@ -97,6 +113,11 @@ def _report(
             data["reason"] = "No compatible headline embeddings."
     sources = build_evidence([dict(row, rrf_score=None) for row in rows])
     return result(status, data, sources)
+
+
+@safe_tool
+def recent_report(symbol: str, exchange: str, approved: frozenset[int]) -> ToolResult:
+    return _report(symbol, exchange, approved=approved)
 
 
 @safe_tool
