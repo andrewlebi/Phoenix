@@ -49,7 +49,7 @@ class GatewayTests(unittest.TestCase):
         result = self.run_request(gemini())
         self.assertEqual(result, {
             "status": "success", "provider": "gemini", "model": "gemini-3.5-flash-lite",
-            "content": "Draft", "input_tokens": 12, "output_tokens": 3, "error": None,
+            "content": "Draft", "input_tokens": 12, "output_tokens": 3, "total_tokens": 15, "error": None,
         })
         request = self.post.call_args.kwargs
         self.assertEqual(request["headers"], {"x-goog-api-key": "test-google"})
@@ -61,7 +61,7 @@ class GatewayTests(unittest.TestCase):
         result = self.run_request(groq())
         self.assertEqual(result, {
             "status": "success", "provider": "groq", "model": "openai/gpt-oss-120b",
-            "content": "Draft", "input_tokens": 12, "output_tokens": 3, "error": None,
+            "content": "Draft", "input_tokens": 12, "output_tokens": 3, "total_tokens": 15, "error": None,
         })
         request = self.post.call_args.kwargs
         self.assertEqual(request["headers"], {"Authorization": "Bearer test-groq"})

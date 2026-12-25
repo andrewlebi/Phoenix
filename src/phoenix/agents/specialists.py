@@ -4,6 +4,7 @@ from functools import partial
 from typing import TypedDict
 
 from phoenix.agents.state import AgentName, Finding, PhoenixState
+from phoenix.safety.monitoring import span
 from phoenix.tools._common import ToolResult, result
 from phoenix.tools.company import search_company_news
 from phoenix.tools.events import get_upcoming_events, search_sec_filings, search_world_events
@@ -18,20 +19,26 @@ class SpecialistUpdate(TypedDict):
 
 def _run(agent: AgentName, calls: dict[str, Callable[[], ToolResult]]) -> SpecialistUpdate:
     findings: list[Finding] = []
-    for name, call in calls.items():
-        try:
-            output = call()
-        except Exception:
-            output = result("error")
-        if output["status"] == "error":
-            output = result("error", error="The tool could not complete this request.")
-        findings.append(Finding(
-            agent=agent,
-            status=output["status"],
-            data={**output["data"], "tool": name},
-            sources=output["sources"],
-            error=output["error"],
-        ))
+    with span(agent) as timing:
+        for name, call in calls.items():
+            with span(name) as tool:
+                try:
+                    output = call()
+                except Exception:
+                    output = result("error")
+                tool["status"] = output["status"]
+                tool["article_ids"] = [s.get("source_id") for s in output["sources"] if isinstance(s, dict)]
+            if output["status"] == "error":
+                output = result("error", error="The tool could not complete this request.")
+            findings.append(Finding(
+                agent=agent,
+                status=output["status"],
+                data={**output["data"], "tool": name},
+                sources=output["sources"],
+                error=output["error"],
+            ))
+        statuses = {f["status"] for f in findings}
+        timing["status"] = next(iter(statuses)) if len(statuses) == 1 else "partial"
     return {"findings": findings}
 
 
@@ -69,6 +76,8 @@ def events_agent(state: PhoenixState) -> SpecialistUpdate:
         r"\b(news|headlines?|happening|going on|updates?|developments?|sentiment|tone)\b",
         state["question"], re.I,
     ) and not re.search(r"\b(sec|filings?|10-?[kq]|8-?k)\b", state["question"], re.I):
+        if "sentiment_sample" in state:
+            return _run("events", {"recent_report": lambda: state["sentiment_sample"]})
         return _run("events", {"recent_report": partial(recent_report, symbol, exchange, state["news_ids"])})
     calls = _news_calls(state)
     if symbol:
@@ -82,6 +91,8 @@ def sentiment_agent(state: PhoenixState) -> SpecialistUpdate:
     symbol, exchange = state.get("symbol"), state.get("exchange")
     if not symbol or not exchange:
         return _run("sentiment", {"get_news_sentiment": _missing_security})
+    if "sentiment_sample" in state:
+        return _run("sentiment", {"get_news_sentiment": lambda: state["sentiment_sample"]})
     if state.get("news_ids"):
         return _run("sentiment", {
             "get_news_sentiment": partial(recent_report, symbol, exchange, state["news_ids"])

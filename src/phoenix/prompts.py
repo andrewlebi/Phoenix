@@ -6,10 +6,11 @@ from phoenix.agents.state import PhoenixState
 from phoenix.agents.supervisor import supervisor_node
 from phoenix.ingestion.sec import SUPPORTED_FORMS
 from phoenix.llm import LLMResult, Provider, generate_response
+from phoenix.safety.monitoring import span
 from phoenix.safety.guardrails import normalized, sensitive
 from phoenix.safety.validation import validate_answer
 from phoenix.tools.glossary import DEFINITIONS, EDUCATION_LINKS
-from phoenix.tools.sentiment import RECENT_LIMIT, tone_label
+from phoenix.tools.sentiment import RECENT_LIMIT, score_text, tone_label
 from phoenix.ui.citations import Evidence, render_answer, render_facts
 
 
@@ -285,7 +286,7 @@ def generate_answer(
             n = coverage["scored_stories"]
             ids = coverage["source_ids"]
             latest = max((sources[i]["published_at"] or "" for i in ids), default="")
-            text = (f"{payload['symbol']} headline tone averaged {score:+.2f} "
+            text = (f"{payload['symbol']} headline tone averaged {score_text(score)} "
                     f"({tone_label(score).lower()}) across {n} scored {'story' if n == 1 else 'stories'}")
             if latest:
                 text += f". The latest headline in this sample is dated {latest[:10]}"
@@ -294,6 +295,8 @@ def generate_answer(
             if evidence is not None:
                 evidence.coverage = coverage
                 evidence.method = "Calculated from scored headlines"
+                if state.get("sentiment_scope"):
+                    evidence.method += f" · {state['sentiment_scope']}"
             answer, refs = render_answer(
                 {"claims": [{"text": text, "source_ids": ids}], "limitations": [],
                  "insufficient_evidence": False}, sources, evidence=evidence, compact=True,
@@ -329,8 +332,11 @@ def generate_answer(
 
 def _verified_reply(content: str, sources: dict, evidence: Evidence | None) -> tuple[str, list[str]]:
     try:
-        answer = validate_answer(content, sources)
-        reply = render_answer(answer, sources, evidence=evidence)
+        with span("validation") as validation:
+            answer = validate_answer(content, sources)
+            reply = render_answer(answer, sources, evidence=evidence)
+            if answer.get("insufficient_evidence"):
+                validation["status"] = "insufficient_evidence"
         if evidence is not None and reply[1]:
             evidence.method = "AI-generated answer"
         return reply

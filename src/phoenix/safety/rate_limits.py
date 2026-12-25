@@ -35,10 +35,12 @@ class Reservation:
 
 
 class RateLimits:
-    def __init__(self, clock: Callable[[], float] = monotonic):
+    def __init__(self, clock: Callable[[], float] = monotonic, *, research: bool = False):
+        self.research = research
         self.clock = clock
         self.lock = Lock()
         self.sessions: dict[str, deque[float]] = {}
+        self.chat_requests: deque[float] = deque()
         self.attempts: dict[str, deque[Reservation]] = {}
         self.cooldowns: dict[str, float] = {}
 
@@ -51,9 +53,17 @@ class RateLimits:
             history = self.sessions.get(session_id, deque())
             while history and history[0] <= now - 3600:
                 history.popleft()
-            if (len(history) >= _limit("SESSION_RPH", 30)
-                    or sum(t > now - 60 for t in history) >= _limit("SESSION_RPM", 5)):
+            prefix = "CHAT" if self.research else "SESSION"
+            hourly = _limit(f"{prefix}_RPH", 120 if self.research else 30)
+            minute = _limit(f"{prefix}_RPM", 15 if self.research else 5)
+            if len(history) >= hourly or sum(t > now - 60 for t in history) >= minute:
                 return False
+            if self.research:
+                while self.chat_requests and self.chat_requests[0] <= now - 60:
+                    self.chat_requests.popleft()
+                if len(self.chat_requests) >= _limit("CHAT_GLOBAL_RPM", 90):
+                    return False
+                self.chat_requests.append(now)
             history.append(now)
             self.sessions[session_id] = history
             return True
@@ -86,3 +96,6 @@ class RateLimits:
         with self.lock:
             until = self.clock() + retry_seconds(header)
             self.cooldowns[provider] = max(until, self.cooldowns.get(provider, 0))
+
+
+RESEARCH_LIMITS = RateLimits(research=True)
