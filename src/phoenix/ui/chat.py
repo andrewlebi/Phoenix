@@ -16,7 +16,7 @@ from phoenix.ingestion.feeds import WIRE, WIRE_BRIEF, WIRE_NAMES, WIRE_URL
 from phoenix.ingestion.sec import COMPANY_CIKS
 from phoenix.ingestion.senate import NVDA_RELEASES, SENATE
 from phoenix.llm import MODES
-from phoenix.prompts import conversational_answer, generate_answer
+from phoenix.prompts import conversational_answer, generate_answer, reference_answer, reference_topics
 from phoenix.safety.monitoring import span, trace_request
 from phoenix.safety.rate_limits import RESEARCH_LIMITS
 from phoenix.safety.guardrails import normalized, input_issue
@@ -272,7 +272,7 @@ def render_chat(symbol: str, exchange: str, disclosures: frozenset[int] = frozen
                 <div class="welcome">
                     <b>Explore {symbol}</b>
                     <p>Ask about a recent filing, compare financial terms or learn how investing works.</p>
-                    <p>Try “How does an ETF differ from a stock?”</p>
+                    <p>Try “How do I read the price chart?”</p>
                 </div>
             """)
         for turn in history:
@@ -317,6 +317,8 @@ def render_chat(symbol: str, exchange: str, disclosures: frozenset[int] = frozen
         _question(question)
         if resolved:
             answer, refs = resolved
+        elif topics := reference_topics(question):
+            answer, refs = reference_answer(topics, evidence)
         elif "sentiment" in route["selected_agents"] and not MOVEMENT.search(normalized(question)):
             answer, refs = _filtered_sentiment(state, approved, evidence)
         elif MOVEMENT.search(normalized(question)) and not re.search(

@@ -103,6 +103,24 @@ class ChatTests(unittest.TestCase):
             self.assertIn("investor.gov", answer)
         self.post.assert_not_called()
 
+    def test_chart_controls_and_brokers_without_generation(self):
+        for prompt, expected in (
+            ("How do I read the stock chart next to you?", ("1M", "interval", "tradingview.com")),
+            ("Explain candles and volume bars", ("wicks", "shares traded")),
+            ("How do I add a moving average?", ("Indicators", "20 trading days")),
+            ("What brokerage apps can I use?", ("Vanguard", "Schwab", "Fidelity", "SoFi", "Robinhood", "FINRA")),
+            ("Recommend stock trading apps", ("Vanguard", "BrokerCheck")),
+        ):
+            self.ask(prompt)
+            for term in expected:
+                self.assertIn(term, self.app.chat_message[-1].markdown[0].value)
+        self.post.assert_not_called()
+        self.news.assert_not_called()
+        count = len(self.app.chat_message)
+        self.ask("Recommend stocks to buy using a brokerage app")
+        self.assertEqual(len(self.app.chat_message), count)
+        self.post.assert_not_called()
+
     def test_beginner_questions_have_sourced_fallbacks(self):
         missing = {"claims": [], "limitations": [], "insufficient_evidence": True}
         self.post.return_value = httpx.Response(200, json={"choices": [

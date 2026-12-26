@@ -1,2 +1,0 @@
--r requirements.txt
-fastmcp==4.2.11
