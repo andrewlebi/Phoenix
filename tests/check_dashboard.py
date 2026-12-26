@@ -162,10 +162,23 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNone(coverage["sentiment_score"])
         self.assertEqual(coverage["ungrouped_articles"], 1)
 
+    def test_model_category_controls_card_and_filter(self):
+        from phoenix.models.events import MODEL
+
+        self.load.return_value[2].update(headline="Acme expands overnight",
+                                         event_model=MODEL, event_label="deals_partnerships",
+                                         event_confidence=.8)
+        page = AppTest.from_file(str(APP), default_timeout=20).run()
+        page.selectbox(key="category_NVDA").select("Deals & partnerships").run()
+        self.assertFalse(page.exception)
+        self.assertTrue(any("DeBERTa" in h.proto.body for h in page.get("html")))
+        self.assertTrue(any("Acme expands" in m.value for m in page.markdown))
+        self.assertFalse(any("Example 1" in m.value for m in page.markdown))
+
     def test_filters_combine_and_reset_by_ticker(self):
         self.load.return_value[2]["headline"] = "Acme raises dividend"
         page = AppTest.from_file(str(APP), default_timeout=20).run()
-        page.selectbox(key="category_NVDA").select("Capital returns").run()
+        page.selectbox(key="category_NVDA").select("Capital actions").run()
         self.assertTrue(any("raises dividend" in m.value for m in page.markdown))
         self.assertFalse(any("Example 1" in m.value for m in page.markdown))
         page.selectbox(key="tone_NVDA").select("Positive").run()

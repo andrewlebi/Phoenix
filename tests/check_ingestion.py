@@ -8,6 +8,7 @@ import httpx
 
 from phoenix.database.connection import connect
 from phoenix.ingestion import pipeline
+from phoenix.ingestion.news import fetch_news, parse_articles
 from phoenix.ingestion.cleaning import clean_article
 from phoenix.ingestion.persistence import save_articles
 
@@ -26,6 +27,14 @@ def page(*items: dict, total: int | None = None) -> dict:
 
 
 class WindowTests(unittest.TestCase):
+    @patch("phoenix.ingestion.news.httpx.get")
+    def test_gnews_adapter(self, get):
+        get.return_value = httpx.Response(200, request=httpx.Request("GET", "https://example.com"),
+                                          json=page(sample()))
+        records = parse_articles(fetch_news("NVIDIA", "test-only"))
+        self.assertEqual(records[0]["publisher"], "Test News")
+        self.assertEqual(get.call_args.kwargs["headers"]["X-Api-Key"], "test-only")
+
     def setUp(self):
         self.fetch = self.enterContext(patch.object(pipeline, "fetch_news"))
         self.enterContext(patch.object(pipeline, "sleep"))
