@@ -191,12 +191,42 @@ def generate_draft(
     return result, sources, payload.get("coverage")
 
 
-def _brokerage_topics(question: str) -> tuple[str, ...]:
+def reference_topics(question: str) -> tuple[str, ...]:
     text = normalized(question)
     if re.search(r"\b(apps?|platforms?)\b", text) and re.search(
         r"\b(invest\w*|broker\w*|stocks?|etfs?|shares?|trading|buy)\b", text
     ):
-        return ("fidelity mobile", "schwab mobile", "broker registration")
+        return ("vanguard", "schwab mobile", "fidelity mobile", "sofi", "robinhood", "broker registration")
+    topics = []
+    if re.search(r"\b(candles?|candlesticks?|wicks?)\b", text):
+        topics.append("candles")
+    if re.search(r"\b(volume|vol|volume bars?)\b", text):
+        topics.append("chart volume")
+    if re.search(r"\b(moving averages?|sma|indicators?)\b", text):
+        topics.append("moving average")
+    if topics:
+        return tuple(topics)
+    if re.search(r"\b(charts?|tradingview|price graph|timeframes?|time frames?|intervals?)\b", text):
+        return ("chart", "candles")
+    return ()
+
+
+def reference_answer(topics: tuple[str, ...], evidence: Evidence) -> tuple[str, list[str]]:
+    sources = {f"glossary:{t}": {"source_id": f"glossary:{t}", "term": t,
+               "definition": DEFINITIONS[t], "evidence_type": "glossary"} for t in topics}
+    claims = [{"text": item["definition"], "source_ids": [key]} for key, item in sources.items()]
+    if topics[0] == "vanguard":
+        claims[:-1] = [{"text": "Examples of U.S. brokerage apps include Vanguard, Schwab Mobile, "
+                        "Fidelity Mobile, SoFi and Robinhood. Compare fees, account requirements "
+                        "and available investments before choosing.",
+                        "source_ids": list(sources)[:-1]}]
+    evidence.method = "Reference summary"
+    return render_answer({"claims": claims, "limitations": [], "insufficient_evidence": False},
+                         sources, evidence=evidence)
+
+
+def _brokerage_topics(question: str) -> tuple[str, ...]:
+    text = normalized(question)
     if re.search(r"\b(brokerage accounts?|start investing|begin investing|get started investing|"
                  r"how (?:do|can|would) (?:i|you|we) (?:invest|buy shares))\b", text):
         return ("brokerage account", "cash account", "broker registration")

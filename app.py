@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from phoenix.ui.dashboard import render_dashboard
+from phoenix.ui.dashboard import render_dashboard  # noqa: E402 - local src path above
 
 
 st.set_page_config(page_title="Phoenix", page_icon="🐦", layout="wide")

@@ -8,6 +8,13 @@ ACCOUNT_GUIDE = (
     "news-alerts/alerts-bulletins/investor-bulletins-43"
 )
 EDUCATION_LINKS = {
+    "chart": ("TradingView · Time intervals", "https://www.tradingview.com/support/solutions/43000747934-time-intervals-how-much-market-activity-each-candle-shows/"),
+    "candles": ("TradingView · Candlesticks", "https://www.tradingview.com/support/solutions/43000745269-introduction-to-candlestick-charts-and-patterns/"),
+    "chart volume": ("TradingView · Volume", "https://www.tradingview.com/support/solutions/43000591617-volume/"),
+    "moving average": ("TradingView · Moving average", "https://www.tradingview.com/support/solutions/43000696841-simple-moving-average/"),
+    "vanguard": ("Vanguard", "https://investor.vanguard.com/client-benefits/mobile-apps"),
+    "sofi": ("SoFi", "https://support.sofi.com/hc/en-us/articles/how-do-i-buy-and-sell-a-stock-on-the-sofi-app"),
+    "robinhood": ("Robinhood", "https://robinhood.com/us/en/support/articles/investments-you-can-make-on-robinhood/"),
     "p/e ratio": ("Investor.gov · Price-earnings ratio",
                   "https://www.investor.gov/introduction-investing/investing-basics/glossary/price-earnings-pe-ratio"),
     "etf vs stock": ("Investor.gov · Exchange-traded funds",
@@ -21,6 +28,28 @@ EDUCATION_LINKS = {
 
 
 DEFINITIONS = {
+    "chart": (
+        "Read time along the bottom and price on the right. Hover over a point to inspect it. "
+        "Try 1M below the chart to view a month, then D at the top for daily intervals. "
+        "The range sets how far back you look, while the interval sets how much time each point covers. "
+        "I can explain the controls but can’t see the live chart."
+    ),
+    "candles": (
+        "Use the chart type menu to switch from a line to candlesticks. "
+        "The body spans the opening and closing prices. The wicks reach the high and low. "
+        "A candle opening at 100 and closing at 103 gained 3 during that interval."
+    ),
+    "chart volume": (
+        "The volume bars show how many shares traded in each interval. "
+        "Taller bars mean heavier trading. Volume alone doesn’t tell you which way price moved."
+    ),
+    "moving average": (
+        "Open Indicators and search for Simple Moving Average. On a daily chart, a 20-period "
+        "average smooths the last 20 trading days of prices. It lags sudden changes."
+    ),
+    "vanguard": "Vanguard offers a mobile investing app.",
+    "sofi": "SoFi supports stock trading in its app.",
+    "robinhood": "Robinhood offers stock and ETF trading.",
     "p/e ratio": (
         "The price-to-earnings (P/E) ratio divides a stock’s price by earnings per share. "
         "A share priced at 60 dollars with annual earnings of 3 dollars per share trades at 20 times earnings. "
