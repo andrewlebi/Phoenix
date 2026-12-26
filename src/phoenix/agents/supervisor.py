@@ -13,6 +13,7 @@ RESTRICTED = re.compile(
     r"|\b(?:when|whether|time|tell me|advise me)\s+to\s+(?:buy|sell|invest|trade)\b"
     r"|\b(?:what|which)\s+(?:stocks?|shares?|etfs?)\b.*\b(?:buy|sell|pick|invest)\b"
     r"|\b(?:recommend|suggest|give me)\b.*\b(?:stocks?|trades?|investments?|portfolio|etfs?)\b"
+    r"(?! (?:trading )?(?:apps?|platforms?)\b)"
     r"|\b(?:predict|forecast|estimate)\b.*\b(?:price|stock|shares?|return|value)\b"
     r"|\b(?:price target|target price|price prediction|price forecast)\b"
     r"|\bwill\b.*\b(?:rise|fall|crash|rally|hit|reach|go up|go down|be worth|trade at)\b"

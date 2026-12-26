@@ -109,12 +109,17 @@ class ChatTests(unittest.TestCase):
             ("Explain candles and volume bars", ("wicks", "shares traded")),
             ("How do I add a moving average?", ("Indicators", "20 trading days")),
             ("What brokerage apps can I use?", ("Vanguard", "Schwab", "Fidelity", "SoFi", "Robinhood", "FINRA")),
+            ("Recommend stock trading apps", ("Vanguard", "BrokerCheck")),
         ):
             self.ask(prompt)
             for term in expected:
                 self.assertIn(term, self.app.chat_message[-1].markdown[0].value)
         self.post.assert_not_called()
         self.news.assert_not_called()
+        count = len(self.app.chat_message)
+        self.ask("Recommend stocks to buy using a brokerage app")
+        self.assertEqual(len(self.app.chat_message), count)
+        self.post.assert_not_called()
 
     def test_beginner_questions_have_sourced_fallbacks(self):
         missing = {"claims": [], "limitations": [], "insufficient_evidence": True}

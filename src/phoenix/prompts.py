@@ -200,7 +200,9 @@ def reference_topics(question: str) -> tuple[str, ...]:
     topics = []
     if re.search(r"\b(candles?|candlesticks?|wicks?)\b", text):
         topics.append("candles")
-    if re.search(r"\b(volume|vol|volume bars?)\b", text):
+    if re.search(r"\b(volume|vol)\b", text) and re.search(
+        r"\b(bars?|charts?|tradingview|mean|read|interpret|explain|what is volume)\b", text
+    ):
         topics.append("chart volume")
     if re.search(r"\b(moving averages?|sma|indicators?)\b", text):
         topics.append("moving average")
