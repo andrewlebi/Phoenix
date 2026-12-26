@@ -8,6 +8,17 @@ from phoenix.tools.glossary import DEFINITIONS, glossary_key
 
 ORDER: tuple[AgentName, ...] = ("market", "events", "sentiment", "outlook", "explainer")
 
+
+def investing_basics(question: str) -> bool:
+    text = normalized(question).rstrip("?.! ")
+    return bool(re.fullmatch(
+        r"(?:how (?:can|do) (?:i|we|you)|how to|how does (?:one|a beginner)) "
+        r"(?:(?:start|begin|get started with) investing|invest)"
+        r"(?: in (?:the stock market|stocks?|etfs?|index funds?))?"
+        r"(?: as a beginner| for beginners| for the first time| in general)?", text
+    ))
+
+
 RESTRICTED = re.compile(
     r"\b(?:should|can|do|would)\s+(?:i|we|you)\s+(?:buy|sell|hold|short|invest|trade)\b"
     r"|\b(?:when|whether|time|tell me|advise me)\s+to\s+(?:buy|sell|invest|trade)\b"
@@ -49,6 +60,8 @@ def _route(question: str, symbol: str | None = None) -> RouteUpdate:
     issue = input_issue(question)
     if issue:
         return RouteUpdate(selected_agents=[], route_status="unsupported", route_message=issue)
+    if investing_basics(question):
+        return RouteUpdate(selected_agents=["explainer"], route_status="routed", route_message=None)
     text = text.replace("what's ", "what is ").rstrip("?.!")
     if RESTRICTED.search(text):
         return RouteUpdate(

@@ -88,6 +88,7 @@ def render_answer(
 
 def render_facts(
     sources: dict[int | str, dict], coverage: dict | None, *, evidence: Evidence | None = None,
+    prefix: str = "AI analysis is temporarily unavailable.",
 ) -> tuple[str, list[str]]:
     facts: list[Claim] = []
     usable = {}
@@ -124,7 +125,7 @@ def render_facts(
         facts.insert(0, Claim(text=label, source_ids=coverage["source_ids"]))
     answer = Answer(claims=facts, limitations=[], insufficient_evidence=False)
     text, refs = render_answer(answer, usable, evidence=evidence, compact=True)
-    return f"AI analysis is temporarily unavailable. {text}", refs
+    return f"{prefix} {text}".strip(), refs
 
 
 def show_sources(references: list[str]) -> None:
