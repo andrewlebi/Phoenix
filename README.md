@@ -1,6 +1,6 @@
 # Phoenix
 
-Phoenix is a stock market research tool built for people getting into investing and swing trading. It brings together price charts, financial news, SEC filings, and an AI research assistant in one interactive Streamlit dashboard. Starting with four stocks and two exchange-traded funds, Phoenix groups headlines covering the same event, scores their sentiment using FinBERT, and lets you trace each point on the sentiment graph back to the stories behind it. You can also ask questions in plain English, follow up on a specific filing, or learn how to interpret the price and volume information you see alongside the conversation.
+Phoenix is a sentiment-based stock market research tool for new investors and swing traders. It brings together price charts, financial news, SEC filings, and an AI research assistant in one interactive Streamlit dashboard. Starting with four stocks and two exchange-traded funds, Phoenix groups headlines covering the same event, scores their sentiment using FinBERT, and lets you trace each point on the sentiment graph back to the stories behind it. You can also ask questions in plain English, follow up on a specific filing, or learn how to interpret the price and volume information you see alongside the conversation.
 
 **Live App: [phoenix-insights.streamlit.app](https://phoenix-insights.streamlit.app/)**
 
@@ -10,18 +10,21 @@ Phoenix is a stock market research tool built for people getting into investing 
 - **Multi-Agent Research Assistant** — Uses a LangGraph supervisor to route questions to five specialized agents, keeping a separate conversation history for each ticker so you can switch companies without losing your place.
 - **Financial News Processing** — Standardizes article URLs and publication dates, links each article to the companies it covers, and uses 384-dimensional BGE embeddings and publication times to group related headlines.
 - **Financial Sentiment Analysis** — Uses FinBERT to calculate the difference between positive and negative probabilities for each headline. Each distinct story gets one vote in the average, so ten articles covering one earnings announcement carry the same weight as one story.
-- **Financial Event Classification** — Fine-tuned Microsoft’s DeBERTa-v3-base on 6,007 synthetic headlines across 13 event categories using Low-Rank Adaptation (LoRA), updating just 0.64% of the model’s parameters. This was a separate training experiment. The dashboard currently uses rule-based categories.
+- **Financial Event Classification** — Fine-tuned Microsoft’s DeBERTa-v3-base on 6,007 synthetic headlines across 13 event categories using Low-Rank Adaptation (LoRA), updating just 0.64% of the model’s parameters. The classifier remains offline pending independent evaluation. The dashboard uses separate keyword rules for its event filters.
 - **Source Attribution** — Links numbered citations directly to the supporting articles and filings. A follow-up like “What about the second filing?” uses the original filing’s accession number even if newer filings have appeared.
 
 ## Technologies Used
 
-- Python, SQL
-- Streamlit, Plotly, TradingView
-- PostgreSQL, Supabase, pgvector
-- PyTorch, Hugging Face Transformers, PEFT, FastEmbed
-- LangGraph, LangSmith, FastMCP
-- Google Gemini, Groq (GPT-OSS 120B)
-- Docker, GitHub Actions
+- Python
+- Streamlit
+- Plotly
+- PostgreSQL
+- pgvector
+- Supabase
+- PyTorch
+- Hugging Face Transformers
+- LangGraph
+- FastMCP
 
 ## Agent Workflow
 
@@ -46,12 +49,13 @@ The supervisor selects one or more specialists. They can run in parallel. A sepa
 
 ## Retrieval-Augmented Generation (RAG)
 
-A search for “executive pay changes” can miss a filing titled “Changes to executive compensation.” Phoenix runs the question through two searches to handle cases like this.
+1. **Keyword Search** — When a question calls for company news, Phoenix narrows the search to headlines linked to the selected ticker and exchange. PostgreSQL processes the search terms and ranks matching headlines based on how closely the terms appear together.
 
-1. **Keyword Search** uses PostgreSQL full-text search to find headlines containing the requested terms.
-2. **Semantic Search** encodes the question with BGE-small-en-v1.5 and uses pgvector to find headlines with similar meanings.
-3. **Reciprocal Rank Fusion** combines up to ten results from each search, adding `1 / (60 + rank)` for each list a headline appears in. The five highest-scoring results become the research context.
-4. **Answer Generation** uses Gemini during development or GPT-OSS 120B through Groq in public mode. Python checks the returned source IDs and builds the citation links.
+2. **Semantic Search** — BGE-small-en-v1.5 converts the question into a 384-dimensional vector. With pgvector, Phoenix compares that vector to stored headline embeddings using cosine similarity. This lets it retrieve relevant stories even when the question and headline use different wording.
+
+3. **Reciprocal Rank Fusion (RRF)** — By default, Phoenix takes the top ten results from each search and combines them by article ID. Each ranking contributes `1 / (60 + rank)` to an article’s score. An article that ranks highly in both lists gets credit from both searches. Phoenix keeps the five highest-scoring results.
+
+4. **Answer Generation and Citations** — Phoenix supplies the eligible headlines, publishers, publication dates, and source IDs to Gemini in development or GPT-OSS 120B through Groq in public mode. The model returns claims with source IDs. Python checks those IDs against the retrieved evidence and links each citation to the original article.
 
 ## Model Metrics
 
@@ -68,11 +72,13 @@ The retrieval queries came from known headlines. DeBERTa was evaluated on 669 we
 
 ## Demo
 
-In this example, asking **“What is the news sentiment for NVDA?”** returns an average score of **−0.29 across seven distinct stories**. The citations let you check which headlines contributed to that answer.
+**Ask Phoenix** answers financial questions in plain English. In this example, a user asks how an ETF differs from a stock. The answer explains how holding a fund can change exposure to one company’s earnings.
 
-![Phoenix dashboard showing the NVDA news sentiment question and cited response](docs/dashboard.png)
+![Ask Phoenix showing the question “How does an ETF differ from a stock?” and the complete cited answer](docs/dashboard.png)
 
-The [interactive sentiment graph](docs/sentiment.png) shows the same one-month sample broken down by day. Select a point in the app to read the stories from that date.
+**Headline Sentiment** shows how the tone of NVIDIA coverage changed over a month. In the app, you can switch sources, change the time range, or select a point to read the stories behind that day’s score.
+
+![Interactive NVDA sentiment graph with a one-month range and seven scored stories](docs/sentiment.png)
 
 ## Setup
 
