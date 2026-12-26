@@ -281,7 +281,7 @@ def render_chat(symbol: str, exchange: str, disclosures: frozenset[int] = frozen
         pending = st.container()
     suggestion = _suggestions(symbol)
     with st.container(key="composer"):
-        question = (st.chat_input(f"Ask about {symbol} or a financial concept…",
+        question = (st.chat_input(f"Ask about {symbol}…",
                                   key=f"question_{symbol}") or suggestion).strip()
     st.caption("AI can make mistakes, so check the sources and keep personal financial details private.")
     if not question:
