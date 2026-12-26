@@ -8,8 +8,23 @@ from phoenix.tools.glossary import DEFINITIONS, glossary_key
 
 ORDER: tuple[AgentName, ...] = ("market", "events", "sentiment", "outlook", "explainer")
 
+
+def investing_basics(question: str) -> bool:
+    text = normalized(question).rstrip("?.! ")
+    return bool(re.fullmatch(
+        r"(?:(?:can you )?(?:explain|show me|teach me) )?"
+        r"how (?:(?:can|do|would) (?:i|we|you)|to|does (?:one|a beginner)) "
+        r"(?:(?:start|begin|get started(?: with)?) investing|invest|buy (?:stocks?|shares?|etfs?))"
+        r"(?: (?:in|into|of) (?:the stock market|stocks?|etfs?|index funds?|"
+        r"(?:nvda|nvidia|aapl|apple|msft|microsoft|jpm|jpmorgan|spy|qqq)(?: stock| shares)?))?"
+        r"(?: as a beginner| for beginners| for the first time| in general)?", text
+    ))
+
+
 RESTRICTED = re.compile(
-    r"\b(?:should|can|do|would)\s+(?:i|we|you)\s+(?:buy|sell|hold|short|invest|trade)\b"
+    r"\bhow much (?:money )?(?:should i|to) (?:invest|buy|put into)\b"
+    r"|\b(?:what|which) (?:should i|to) (?:buy|sell|invest in)\b"
+    r"|\b(?:should|can|do|would)\s+(?:i|we|you)\s+(?:buy|sell|hold|short|invest|trade)\b"
     r"|\b(?:when|whether|time|tell me|advise me)\s+to\s+(?:buy|sell|invest|trade)\b"
     r"|\b(?:what|which)\s+(?:stocks?|shares?|etfs?)\b.*\b(?:buy|sell|pick|invest)\b"
     r"|\b(?:recommend|suggest|give me)\b.*\b(?:stocks?|trades?|investments?|portfolio|etfs?)\b"
@@ -49,6 +64,12 @@ def _route(question: str, symbol: str | None = None) -> RouteUpdate:
     issue = input_issue(question)
     if issue:
         return RouteUpdate(selected_agents=[], route_status="unsupported", route_message=issue)
+    if investing_basics(question) or re.fullmatch(
+        r"(?:what|which) (?:(?:brokerage|investing|trading) )?(?:apps?|platforms?) "
+        r"(?:can|do|should) i (?:invest|buy stocks|trade stocks) (?:on|with|through|using)[?.!]*",
+        text,
+    ):
+        return RouteUpdate(selected_agents=["explainer"], route_status="routed", route_message=None)
     text = text.replace("what's ", "what is ").rstrip("?.!")
     if RESTRICTED.search(text):
         return RouteUpdate(

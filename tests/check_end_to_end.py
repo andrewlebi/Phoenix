@@ -67,9 +67,11 @@ class EndToEndTests(unittest.TestCase):
         self.post.return_value = httpx.Response(200, json={
             "choices": [{"finish_reason": "stop", "message": {"content": content}}],
         })
-        self.assertIn("verify", self.submit("Define ETF"))
+        self.assertIn("exchange-traded fund", self.submit("Define ETF"))
         self.assertNotIn("Unsupported claim", str(self.page.session_state.conversations))
-        self.assertFalse(self.page.expander)
+        self.assertEqual(self.page.expander[0].label, "Sources (1)")
+        self.assertIn("glossary:etf", str(self.page.session_state.conversations))
+        self.assertNotIn("glossary:stock", str(self.page.session_state.conversations))
 
     def test_filing_link_and_quota_cooldown(self):
         link = "https://www.sec.gov/Archives/edgar/data/1/000000000025000001/doc.htm"

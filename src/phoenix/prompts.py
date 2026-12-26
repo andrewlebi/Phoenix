@@ -3,7 +3,7 @@ import re
 from datetime import date, datetime, timezone
 
 from phoenix.agents.state import PhoenixState
-from phoenix.agents.supervisor import supervisor_node
+from phoenix.agents.supervisor import investing_basics, supervisor_node
 from phoenix.ingestion.sec import SUPPORTED_FORMS
 from phoenix.llm import LLMResult, Provider, generate_response
 from phoenix.safety.monitoring import span
@@ -193,6 +193,8 @@ def generate_draft(
 
 def reference_topics(question: str) -> tuple[str, ...]:
     text = normalized(question)
+    if investing_basics(question):
+        return ("brokerage account", "cash account", "etf vs stock", "broker registration")
     if re.search(r"\b(apps?|platforms?)\b", text) and re.search(
         r"\b(invest\w*|broker\w*|stocks?|etfs?|shares?|trading|buy)\b", text
     ):
@@ -351,7 +353,7 @@ def generate_answer(
     result, sources, coverage = draft
     if evidence is not None and coverage:
         evidence.coverage = coverage
-    if result["status"] in ("rate_limited", "timeout", "unavailable") or (
+    if result["status"] in ("rate_limited", "timeout", "unavailable", "invalid_response") or (
         state.get("news_ids") and result["status"] == "configuration_error"
     ):
         if evidence is not None:
@@ -359,7 +361,36 @@ def generate_answer(
         return render_facts(sources, coverage, evidence=evidence)
     if result["status"] != "success" or not result["content"]:
         return "I couldn’t generate a verified answer for this question.", []
-    return _verified_reply(result["content"], sources, evidence)
+    reply = _verified_reply(result["content"], sources, evidence)
+    if reply[1]:
+        return reply
+
+    # Never display the rejected draft. Only reuse validated, question-specific sources.
+    agents = state.get("selected_agents")
+    question = normalized(state["question"])
+    if agents == ["explainer"] and len(sources) == 1:
+        source = next(iter(sources.values()))
+        if source["evidence_type"] == "glossary":
+            if evidence is not None:
+                evidence.method = "Reference summary"
+            return render_facts(sources, None, evidence=evidence, prefix="")
+    if agents == ["events"]:
+        if re.search(r"\b(filings?|10-?[kq]|8-?k)\b", question):
+            records = {k: s for k, s in sources.items() if s["evidence_type"] == "filing_metadata"}
+            prefix = "Here are the available filing records."
+        elif re.search(r"\b(news|headlines?|updates?|developments?|happening|going on)\b", question):
+            records = {k: s for k, s in sources.items()
+                       if s["evidence_type"] == "headline" and k in approved_article_ids}
+            prefix = "Here are the available headlines."
+        else:
+            return reply
+        if records:
+            facts = render_facts(records, None, evidence=evidence, prefix=prefix)
+            if facts[1]:
+                if evidence is not None:
+                    evidence.method = "Reference summary"
+                return facts
+    return reply
 
 
 def _verified_reply(content: str, sources: dict, evidence: Evidence | None) -> tuple[str, list[str]]:
