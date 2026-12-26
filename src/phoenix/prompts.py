@@ -304,7 +304,7 @@ def generate_answer(
             return answer + " This measures headline wording only. It doesn’t predict price moves.", refs
     draft = generate_draft(state, eligible=eligible, approved_article_ids=approved_article_ids,
                            session_id=session_id)
-    if draft is None and state.get("news_ids") and not eligible:
+    if draft is None and not eligible:
         prepared = _prepare(state, approved_article_ids)
         if prepared:
             payload, sources = prepared

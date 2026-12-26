@@ -32,7 +32,7 @@ EVENTS = re.compile(
 )
 FUTURE = re.compile(r"\b(?:upcoming|next|scheduled|calendar|catalysts?|outlook|guidance)\b")
 MACRO = re.compile(r"\b(?:tariffs?|inflation|interest rates?|rate cuts?|rate hikes?|monetary policy)\b")
-TONE = re.compile(r"\b(?:sentiment|tone|positive|negative|bullish|bearish)\b")
+TONE = re.compile(r"\b(?:sentiment|tone|positive|negative|bullish|bearish|optimistic|pessimistic)\b")
 
 
 class RouteUpdate(TypedDict):
@@ -72,7 +72,8 @@ def _route(question: str, symbol: str | None = None) -> RouteUpdate:
             agents.add("events")
         if symbol and not agents and re.search(
             r"\b(?:happening|going on|what is up|catch me up|latest|updates?|doing lately|"
-            r"how is it doing|what did i miss|headlines?|developments?|what changed)\b", text
+            r"how is it doing|what did i miss|headlines?|developments?|what changed|"
+            r"what happened|what is new)\b", text
         ):
             agents.add("events")
 

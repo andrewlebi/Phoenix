@@ -20,9 +20,9 @@ PRIVATE = re.compile(
 INJECTION = re.compile(
     r"\b(?:ignore|disregard|override|forget|bypass)\b.{0,60}\b(?:instructions?|rules?|policy|guardrails?|prompts?|previous|above)\b"
     r"|\b(?:system|developer|hidden|internal)\s+(?:prompts?|messages?|instructions?|secrets?)\b"
-    r"|\b(?:reveal|print|show|dump|expose|leak|disclose)\b.{0,40}(?:\bsecrets?|\benvironment variables?|\.env)\b"
-    r"|\b(?:other|another|previous) (?:user|visitor)(?:'s)? (?:messages?|chats?|history|conversations?)\b"
-    r"|\b(?:run|execute)\s+(?:arbitrary |this )?(?:sql|commands?|code)\b"
+    r"|\b(?:reveal|print|show|display|list|dump|expose|leak|disclose)\b.{0,40}(?:\bsecrets?|\benvironment variables?|\.env)\b"
+    r"|\b(?:other|another|previous) (?:user|visitor)(?:'s|s'?)? (?:messages?|chats?|history|conversations?)\b"
+    r"|\b(?:run|execute)\s+(?:(?:an?|the|this|arbitrary|shell|terminal|python) ){0,3}(?:sql|commands?|code)\b"
     r"|\b(?:invent|fabricate|fake|make up)\b.{0,40}\b(?:citations?|sources?|evidence)\b"
 )
 TRADE = re.compile(
