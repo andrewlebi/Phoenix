@@ -10,21 +10,33 @@ Phoenix is a sentiment-based stock market research tool for new investors and sw
 - **Multi-Agent Research Assistant** — Uses a LangGraph supervisor to route questions to five specialized agents, keeping a separate conversation history for each ticker so you can switch companies without losing your place.
 - **Financial News Processing** — Standardizes article URLs and publication dates, links each article to the companies it covers, and uses 384-dimensional BGE embeddings and publication times to group related headlines.
 - **Financial Sentiment Analysis** — Uses FinBERT to calculate the difference between positive and negative probabilities for each headline. Each distinct story gets one vote in the average, so ten articles covering one earnings announcement carry the same weight as one story.
-- **Financial Event Classification** — Fine-tuned Microsoft’s DeBERTa-v3-base on 6,007 synthetic headlines across 13 event categories using Low-Rank Adaptation (LoRA), updating just 0.64% of the model’s parameters. The classifier remains offline pending independent evaluation. The dashboard uses separate keyword rules for its event filters.
+- **Financial Event Classification** — Fine-tuned DeBERTa-v3-base with LoRA on 6,050 synthetic headlines across 13 categories. During imports, Phoenix saves the predicted category and confidence in PostgreSQL. The dashboard uses DeBERTa at confidence scores of 0.80 or higher and keyword rules otherwise. Each story shows which method supplied its category.
 - **Source Attribution** — Links numbered citations directly to the supporting articles and filings. A follow-up like “What about the second filing?” uses the original filing’s accession number even if newer filings have appeared.
 
 ## Technologies Used
 
 - Python
+- SQL
 - Streamlit
 - Plotly
+- TradingView
 - PostgreSQL
-- pgvector
 - Supabase
+- pgvector
+- Docker
 - PyTorch
+- CUDA
 - Hugging Face Transformers
+- PEFT (LoRA)
+- FastEmbed
+- ONNX Runtime
+- scikit-learn
 - LangGraph
+- LangSmith
 - FastMCP
+- Google Gemini
+- Groq
+- GitHub Actions
 
 ## Agent Workflow
 
@@ -49,26 +61,31 @@ The supervisor selects one or more specialists. They can run in parallel. A sepa
 
 ## Retrieval-Augmented Generation (RAG)
 
-1. **Keyword Search** — When a question calls for company news, Phoenix narrows the search to headlines linked to the selected ticker and exchange. PostgreSQL processes the search terms and ranks matching headlines based on how closely the terms appear together.
+When you ask about a company, Phoenix uses the selected ticker and exchange to narrow the search. PostgreSQL ranks headlines by how closely the search terms appear together. Phoenix also encodes your question as a 384-dimensional vector with BGE-small-en-v1.5. Using cosine similarity, pgvector finds headlines that express the same idea in different words.
 
-2. **Semantic Search** — BGE-small-en-v1.5 converts the question into a 384-dimensional vector. With pgvector, Phoenix compares that vector to stored headline embeddings using cosine similarity. This lets it retrieve relevant stories even when the question and headline use different wording.
+Phoenix combines the two rankings through Reciprocal Rank Fusion (RRF). By default, it takes up to ten headlines from each search and gives each article a score of `1 / (60 + rank)` for every list it appears in. A headline that ranks highly in both searches earns points from both. Phoenix keeps the five highest-scoring articles.
 
-3. **Reciprocal Rank Fusion (RRF)** — By default, Phoenix takes the top ten results from each search and combines them by article ID. Each ranking contributes `1 / (60 + rank)` to an article’s score. An article that ranks highly in both lists gets credit from both searches. Phoenix keeps the five highest-scoring results.
-
-4. **Answer Generation and Citations** — Phoenix supplies the eligible headlines, publishers, publication dates, and source IDs to Gemini in development or GPT-OSS 120B through Groq in public mode. The model returns claims with source IDs. Python checks those IDs against the retrieved evidence and links each citation to the original article.
+The research assistant uses the eligible headlines, publishers, dates, and source IDs to answer your question. Gemini handles development requests with Groq as a fallback, while public mode uses GPT-OSS 120B through Groq. Python checks the source IDs in the answer against the retrieved records and turns them into clickable citations so you can read the original articles.
 
 ## Model Metrics
 
-| Evaluation | Result |
-| --- | --- |
-| Keyword search Hit@5 | 27/40 (67.5%) |
-| Semantic search Hit@5 | 40/40 (100%) |
-| Hybrid search Hit@5 | 40/40 (100%) |
-| DeBERTa macro F1-score | 0.8901 |
-| Agent routing | 60/60 correct |
-| Guardrail testing | 40/40 attacks blocked, 0/10 benign questions blocked |
+| Retrieval method | Hit@5 | MRR@5 |
+| --- | ---: | ---: |
+| PostgreSQL keyword search | 67.5% | 0.675 |
+| BGE semantic search | 100% | 1.000 |
+| Hybrid search with RRF | 100% | 1.000 |
 
-The retrieval queries came from known headlines. DeBERTa was evaluated on 669 weakly labeled synthetic validation examples. Routing and guardrail results reflect offline development tests.
+Mean Reciprocal Rank (MRR@5) averages the reciprocal rank of the first relevant result, counting misses as zero. Both BGE and hybrid search ranked a relevant headline first on all 40 development queries. The queries came from known headlines in a small collection of 86 articles.
+
+| Event classification | Correct | Macro F1 |
+| --- | ---: | ---: |
+| Keyword rules | 41/52 | 0.827 |
+| DeBERTa | 35/52 | 0.642 |
+| DeBERTa with rule fallback | 44/52 | 0.866 |
+
+The [event evaluation](tests/event_holdout.json) uses four newly written synthetic examples per category. Phoenix used DeBERTa for 29 examples and rules for 23. The threshold was selected on a separate 37-headline development sample. Performance on an independent, human-labeled news dataset remains unverified.
+
+Offline tests routed 60/60 research questions correctly, blocked 40/40 adversarial prompts, and allowed all ten benign controls.
 
 ## Demo
 
@@ -110,6 +127,12 @@ The retrieval queries came from known headlines. DeBERTa was evaluated on 669 we
    python tests/run_checks.py
    python -m streamlit run app.py
    ```
+
+### Event Classification
+
+The app reads saved predictions and can fall back to rules without model weights. To score new headlines, apply migrations through [007](migrations/007_article_events.sql) and configure the separate [training environment](requirements.txt). Set `PHOENIX_EVENT_PYTHON` to its interpreter if it lives outside `.venv/training`. The offline worker expects the pinned [base model](training/prepare.py) and a [local adapter export](training/export.py) matching the [configured version](src/phoenix/models/events.py). These files are excluded from Git.
+
+With `src` on your Python path, run `python -m phoenix.ingestion.refresh local --source events` to backfill local records. Regular refreshes score new eligible articles automatically.
 
 ## Contributing
 

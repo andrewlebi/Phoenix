@@ -33,6 +33,7 @@ def _load_articles(symbol: str, exchange: str, approved: frozenset[int] | None =
             cursor.execute(
                 """
                 SELECT a.id AS article_id, a.headline, a.url, a.publisher, a.published_at,
+                       a.event_label, a.event_model, a.event_confidence,
                        CASE WHEN a.embedding_model = %s THEN a.embedding END AS embedding,
                        CASE WHEN a.sentiment_model = %s THEN a.sentiment_score END AS score
                 FROM public.articles a
