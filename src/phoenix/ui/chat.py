@@ -10,11 +10,8 @@ import streamlit as st
 from phoenix.agents.graph import workflow
 from phoenix.agents.state import PhoenixState
 from phoenix.agents.supervisor import MOVEMENT, supervisor_node
-from phoenix.ingestion.disclosures import PUBLISHER, archive_prefix
-from phoenix.ingestion.business import INDEX, TECH, LSE, business_records
-from phoenix.ingestion.feeds import WIRE, WIRE_BRIEF, WIRE_NAMES, WIRE_URL
+from phoenix.ingestion.eligible import eligible_ids
 from phoenix.ingestion.sec import COMPANY_CIKS
-from phoenix.ingestion.senate import NVDA_RELEASES, SENATE
 from phoenix.llm import MODES
 from phoenix.prompts import conversational_answer, generate_answer, reference_answer, reference_topics
 from phoenix.safety.monitoring import span, trace_request
@@ -229,22 +226,7 @@ def _conversation(state: PhoenixState, history: list[Turn], approved: frozenset[
 @st.cache_data(ttl=300, show_spinner=False, max_entries=12)
 def disclosure_ids(symbol: str, exchange: str, target: str) -> frozenset[int]:
     with reader() as conn:
-        rows = conn.execute("""
-            SELECT a.id, a.url, a.publisher FROM public.articles a
-            JOIN public.article_tickers x ON x.article_id = a.id
-            JOIN public.tickers t ON t.id = x.ticker_id
-            WHERE t.symbol = %s AND t.exchange = %s AND t.is_active AND a.publisher = ANY(%s)
-            ORDER BY a.published_at DESC NULLS LAST, a.id DESC LIMIT 100
-        """, (symbol, exchange, [PUBLISHER, WIRE, WIRE_BRIEF, SENATE, TECH, LSE, INDEX])).fetchall()
-    reviewed = {(r["publisher"], r["url"]) for ticker, r in business_records() if ticker == symbol}
-    prefix = re.escape(archive_prefix(symbol))
-    sec_url = prefix + r"\d{18}/(?:xslFormNPORT-P_\w+/)?[\w-]+\.(?:html?|xml)"
-    return frozenset(key for key, url, publisher in rows if (
-        (publisher == PUBLISHER and re.fullmatch(sec_url, url))
-        or (publisher in (WIRE, WIRE_BRIEF) and symbol in WIRE_NAMES and re.fullmatch(WIRE_URL, url))
-        or (publisher == SENATE and symbol == "NVDA" and url in NVDA_RELEASES)
-        or (publisher, url) in reviewed
-    ))
+        return eligible_ids(conn, symbol, exchange)
 
 
 def approved_articles() -> frozenset[int]:

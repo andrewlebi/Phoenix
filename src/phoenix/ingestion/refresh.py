@@ -9,6 +9,7 @@ from pgvector.psycopg import register_vector
 from phoenix.database.connection import connect
 from phoenix.ingestion.business import business_records
 from phoenix.ingestion.disclosures import CIKS, EXCHANGES, disclosures
+from phoenix.ingestion.events import backfill
 from phoenix.ingestion.feeds import WIRE_NAMES, wire_records
 from phoenix.ingestion.persistence import get_ticker_id, insert_article, link_article_ticker
 from phoenix.ingestion.sec import fetch_submissions
@@ -66,6 +67,9 @@ def refresh(targets: list[str], *, source: str = "all") -> None:
     if source in ("all", "business"):
         records.extend(business_records())
     store_records(targets, records)
+    for target in targets:
+        count = backfill(local=target == "local")
+        print(f"{target}: {count} event predictions")
 
 
 def store_records(targets: list[str], records: list[tuple[str, dict]]) -> None:
@@ -111,6 +115,6 @@ def store_records(targets: list[str], records: list[tuple[str, dict]]) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("targets", nargs="+", choices=["local", "supabase"])
-    parser.add_argument("--source", choices=["all", "sec", "wire", "senate", "business"], default="all")
+    parser.add_argument("--source", choices=["all", "sec", "wire", "senate", "business", "events"], default="all")
     args = parser.parse_args()
     refresh(args.targets, source=args.source)

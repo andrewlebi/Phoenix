@@ -1,4 +1,3 @@
-import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -9,32 +8,12 @@ from phoenix.ingestion.business import INDEX, TECH, LSE, LSE_CREDIT, LSE_URL
 from phoenix.ingestion.disclosures import PUBLISHER
 from phoenix.ingestion.feeds import WIRE, WIRE_BRIEF
 from phoenix.ingestion.senate import SENATE
+from phoenix.models.events import LABELS, THRESHOLD, classify
 from phoenix.tools.sentiment import RECENT_LIMIT, _load_articles, _summarize, score_text, tone_label
 from phoenix.ui.charts import TONE_COLORS, timeline
 from phoenix.ui.chat import approved_articles, issuer_links
 from phoenix.ui.citations import _escape, _url
 from phoenix.ui.updates import render_updates, render_fed_tone
-
-
-def _topic(title: str) -> str:
-    for pattern, label in (
-        (r"nasdaq-100|s&p 500", "Index changes"),
-        (r"layoffs|job cuts|cuts jobs|cuts xbox jobs", "Workforce"),
-        (r"xbox|dlss|apple watch|software flaws", "Products & services"),
-        (r"senate|export controls|chip diversion", "Regulatory oversight"),
-        (r"13f|holdings|institutional|positions", "Institutional holdings"),
-        (r"compensation|pay package", "Compensation"),
-        (r"shareholder vote|voting results", "Governance"),
-        (r"quarterly report|annual report|results|earnings", "Financial reporting"),
-        (r"appoints?|resigns?|steps down|director|ceo|cfo|leadership", "Leadership"),
-        (r"portfolio holdings|prospectus|shareholder report|net asset value|nav", "Fund reporting"),
-        (r"acquisition|acquire[sd]?|merger", "M&A"),
-        (r"dividend|repurchase|buyback", "Capital returns"),
-        (r"debt|notes|bond[s]?", "Financing"),
-    ):
-        if re.search(rf"\b(?:{pattern})\b", title, re.I):
-            return label
-    return "Other updates"
 
 
 def group_news(rows: list[dict]) -> tuple[dict, list[dict]]:
@@ -47,6 +26,10 @@ def group_news(rows: list[dict]) -> tuple[dict, list[dict]]:
             stories.append({"source_ids": [row["article_id"]], "headline": row["headline"],
                             "grouped": False, "score": None})
     for story in stories:
+        representative = articles[story["source_ids"][0]]
+        label, method = classify(representative)
+        story["category"] = LABELS[label]
+        story["category_method"] = method
         sources = []
         story["publishers"] = [articles[key]["publisher"] for key in story["source_ids"]
                                if articles[key]["score"] is not None and story["grouped"]]
@@ -172,6 +155,8 @@ def render_sentiment(symbol: str, exchange: str, disclosures: frozenset[int] | N
         else:
             st.caption("Daily average · Select a point to see its stories")
     with st.expander("Sources & methodology"):
+        st.caption(f"DeBERTa assigns an event category when its confidence is at least {THRESHOLD:.2f}. "
+                   "Otherwise Phoenix uses keyword rules. Categories do not affect sentiment scores.")
         st.caption("[FinBERT](https://huggingface.co/ProsusAI/finbert) measures headline wording. "
                    "Each story counts once. Investor sentiment may differ. Neutral within ±0.05.")
         st.caption(f"All includes up to {RECENT_LIMIT} recent approved headlines. "
@@ -233,7 +218,7 @@ def _stories(items: list[dict], symbol: str) -> None:
         day = st.selectbox("Publication day (UTC)", ["All dates", *dates], key=f"day_{symbol}", width=210)
         sentiment = st.selectbox("Sentiment", ["All tones", *TONE_COLORS, "Unscored"],
                                  key=f"tone_{symbol}", width=185)
-        categories = sorted({_topic(i["headline"]) for i in items})
+        categories = sorted({i["category"] for i in items})
         if st.session_state.get(f"category_{symbol}") not in categories:
             st.session_state[f"category_{symbol}"] = "All categories"
         category = st.selectbox("Event category", ["All categories", *categories],
@@ -243,7 +228,7 @@ def _stories(items: list[dict], symbol: str) -> None:
     if sentiment != "All tones":
         items = [i for i in items if (tone_label(i["score"]) if i["score"] is not None else "Unscored") == sentiment]
     if category != "All categories":
-        items = [i for i in items if _topic(i["headline"]) == category]
+        items = [i for i in items if i["category"] == category]
     if not items:
         st.caption("No stories match these filters.")
         return
@@ -259,7 +244,7 @@ def _stories(items: list[dict], symbol: str) -> None:
                 tone = f"{label} {score_text(item['score'])}"
             with st.container(key=f"brief_{item['source_ids'][0]}", gap=None):
                 st.html(f'<div class="brief-meta"><b style="color:{color};background:{color}16">'
-                        f'{tone}</b><span>{_topic(item["headline"])}</span>{stamp}</div>')
+                        f'{tone}</b><span>{item["category"]} · {item["category_method"]}</span>{stamp}</div>')
                 for title, publisher, url in item["links"]:
                     st.markdown(f"[{title}]({url}) · {publisher}")
                     if url == LSE_URL:
