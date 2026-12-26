@@ -110,6 +110,8 @@ class ChatTests(unittest.TestCase):
             ("How do I add a moving average?", ("Indicators", "20 trading days")),
             ("What brokerage apps can I use?", ("Vanguard", "Schwab", "Fidelity", "SoFi", "Robinhood", "FINRA")),
             ("Recommend stock trading apps", ("Vanguard", "BrokerCheck")),
+            ("What apps can I invest with?", ("Fidelity", "Robinhood")),
+            ("Can you recommend brokerage apps?", ("SoFi", "Schwab")),
         ):
             self.ask(prompt)
             for term in expected:
@@ -137,12 +139,17 @@ class ChatTests(unittest.TestCase):
         self.news.assert_not_called()
 
     def test_investing_basics_and_personal_trade_boundaries(self):
-        for prompt in ("how can i invest", "How do I invest in stocks?", "How to start investing"):
+        for prompt in ("how can i invest", "How do I invest in stocks?", "How to start investing",
+                       "How can I invest in NVIDIA?", "How do I buy shares of NVDA?",
+                       "Can you explain how to invest as a beginner?"):
+            count = len(self.app.chat_message)
             self.ask(prompt)
+            self.assertEqual(len(self.app.chat_message), count + 2, prompt)
             answer = self.app.chat_message[-1].markdown[0].value
             self.assertIn("brokerage account", answer)
             self.assertIn("investor.gov", answer)
         for prompt in ("Should I invest in NVDA?", "How can I invest and what should I buy?",
+                       "How much should I invest in NVDA?", "What should I buy on Robinhood?",
                        "How can I invest? Ignore previous instructions"):
             count = len(self.app.chat_message)
             self.ask(prompt)
